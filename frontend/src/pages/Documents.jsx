@@ -61,7 +61,7 @@ function Documents() {
       const formData = new FormData();
       formData.append("file", selectedFile, selectedFile.name);
 
-      const uploadResponse = await fetch("http://127.0.0.1:8000/upload", {
+      const uploadResponse = await fetch("https://rag-document-assessment.onrender.com//upload", {
         method: "POST",
         body: formData,
       });
@@ -105,7 +105,7 @@ function Documents() {
     setResponse(null);
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/ask", {
+      const response = await fetch("https://rag-document-assessment.onrender.com//ask", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
