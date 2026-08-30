@@ -1,0 +1,39 @@
+.app {
+  min-height: 100vh;
+  background: #f5f8ff;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.primary-button,
+.secondary-button {
+  font-family: inherit;
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.navbar__link:focus-visible,
+.navbar__brand:focus-visible,
+.question-form__textarea:focus-visible {
+  outline: 3px solid rgba(59, 130, 246, 0.2);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .app {
+    background: #f8fafc;
+  }
+}
