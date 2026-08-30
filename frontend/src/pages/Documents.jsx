@@ -8,39 +8,16 @@ import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
 import "./Documents.css";
 
-const sampleResponse = {
-  question: "What are the main responsibilities described in the document?",
-  answer:
-    "The document outlines the primary responsibilities of the role as overseeing document processing, coordinating retrieval workflows, and ensuring that responses are grounded in the most relevant evidence from the indexed content.",
-  sources: [
-    {
-      document_name: "project_overview.pdf",
-      page_number: 3,
-      text:
-        "The system is responsible for processing uploaded documents, retrieving semantically relevant passages, and producing evidence-backed answers from the source material.",
-    },
-    {
-      document_name: "project_overview.pdf",
-      page_number: 7,
-      text:
-        "Key responsibilities include semantic search, document chunking, and response generation grounded in retrieved evidence and source references.",
-    },
-  ],
-  retrieved_chunks: [
-    "Chunk 1: document processing and semantic retrieval workflow",
-    "Chunk 2: evidence-backed answer generation",
-  ],
-  document_name: "project_overview.pdf",
-  page_number: 3,
-};
-
 function Documents() {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
+  const [answer, setAnswer] = useState("");
   const [response, setResponse] = useState(null);
+  const [errorMessage, setErrorMessage] = useState("");
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileError, setFileError] = useState("");
   const [uploadStatus, setUploadStatus] = useState("idle");
+  const [uploadMessage, setUploadMessage] = useState("");
 
   const validatePdfFile = (file) => {
     if (!file) {
@@ -71,23 +48,45 @@ function Documents() {
     setUploadStatus("idle");
   };
 
-  const handleProcessDocument = () => {
+  const handleProcessDocument = async () => {
     if (!selectedFile) {
       return;
     }
 
     setUploadStatus("processing");
     setFileError("");
+    setUploadMessage("");
 
-    window.setTimeout(() => {
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile, selectedFile.name);
+
+      const uploadResponse = await fetch("http://127.0.0.1:8000/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await uploadResponse.json();
+
+      if (!uploadResponse.ok) {
+        throw new Error(data?.detail?.message || data?.message || "Upload failed.");
+      }
+
       setUploadStatus("complete");
-    }, 900);
+      setUploadMessage(data?.message || "Document processed successfully.");
+      setFileError("");
+    } catch (error) {
+      setUploadStatus("selected");
+      setFileError(error.message || "Unable to upload the document.");
+    }
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
-    if (!question.trim()) {
+    const trimmedQuestion = question.trim();
+
+    if (!trimmedQuestion) {
       return;
     }
 
@@ -96,17 +95,43 @@ function Documents() {
       return;
     }
 
+    if (loading) {
+      return;
+    }
+
     setLoading(true);
+    setErrorMessage("");
+    setAnswer("");
+    setResponse(null);
 
-    window.setTimeout(() => {
-      const nextResponse = {
-        ...sampleResponse,
-        question: question.trim(),
-      };
+    try {
+      const response = await fetch("http://127.0.0.1:8000/ask", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          question: trimmedQuestion,
+          top_k: 5,
+        }),
+      });
 
-      setResponse(nextResponse);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data?.detail || "The backend could not answer the question.");
+      }
+
+      const answerText = typeof data?.answer === "string" ? data.answer : "";
+      setResponse(data);
+      setAnswer(answerText);
+    } catch (error) {
+      setResponse(null);
+      setAnswer("");
+      setErrorMessage(error.message || "Unable to connect to the backend.");
+    } finally {
       setLoading(false);
-    }, 900);
+    }
   };
 
   return (
@@ -146,7 +171,7 @@ function Documents() {
             onProcessDocument={handleProcessDocument}
           />
 
-          <DocumentStatus file={selectedFile} uploadStatus={uploadStatus} />
+          <DocumentStatus file={selectedFile} uploadStatus={uploadStatus} uploadMessage={uploadMessage} />
         </div>
 
         {uploadStatus !== "complete" && (
@@ -155,17 +180,33 @@ function Documents() {
           </div>
         )}
 
+        {uploadMessage && (
+          <div className="upload-block__waiting">
+            <p>{uploadMessage}</p>
+          </div>
+        )}
+
         <QuestionForm question={question} setQuestion={setQuestion} onSubmit={handleSubmit} loading={loading} />
 
         {loading && <LoadingState />}
 
-        {!loading && !response && <EmptyState />}
+        {!loading && errorMessage && (
+          <div className="answer-section">
+            <div className="empty-state">
+              <div className="empty-state__icon">⚠️</div>
+              <h3>Unable to get an answer</h3>
+              <p>{errorMessage}</p>
+            </div>
+          </div>
+        )}
 
-        {!loading && response && (
+        {!loading && !answer && !errorMessage && <EmptyState />}
+
+        {!loading && answer && (
           <>
             <div className="answer-section">
               <h3>Answer</h3>
-              <AnswerCard data={response} />
+              <AnswerCard data={response} answer={answer} />
             </div>
 
             {response.retrieved_chunks && response.retrieved_chunks.length > 0 && (
@@ -173,12 +214,12 @@ function Documents() {
                 <h3>Retrieved Chunks</h3>
                 <ul className="sources-list">
                   {response.retrieved_chunks.map((chunk, index) => (
-                    <li key={`${chunk}-${index}`} className="source-card">
+                    <li key={`${chunk?.chunk_id || chunk?.document || index}-${index}`} className="source-card">
                       <div className="source-card__header">
                         <span className="source-card__badge">Chunk</span>
                         <span className="source-card__meta">#{index + 1}</span>
                       </div>
-                      <p>{chunk}</p>
+                      <p>{chunk?.text || chunk?.content || JSON.stringify(chunk)}</p>
                     </li>
                   ))}
                 </ul>

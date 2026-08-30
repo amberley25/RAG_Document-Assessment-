@@ -1,16 +1,236 @@
-from typing import List, Optional
+import os
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
 from document_assessor import assess_document
+from document_chunker import chunk_extracted_pages
+from embeddings import generate_embeddings_for_chunks
+from pdf_processor import extract_text_from_pdf
 from rag_pipeline import run_rag_pipeline
+from vector_store import create_faiss_index, save_vector_store
 
 
 app = FastAPI(
     title="RAG Document Assessment API",
     version="1.0.0",
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["POST", "GET", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+BASE_DIR = Path(__file__).resolve().parent
+INDEX_PATH = BASE_DIR / "vector_store" / "index.faiss"
+METADATA_PATH = BASE_DIR / "vector_store" / "metadata.pkl"
+
+
+def _safe_process_upload_result(
+    *,
+    success: bool,
+    document_name: str,
+    chunks_created: Optional[int] = None,
+    status: str = "error",
+    message: str = "Processing failed.",
+) -> Dict[str, Any]:
+    """Return a consistent result payload for upload-processing outcomes."""
+    return {
+        "success": success,
+        "document_name": document_name,
+        "chunks_created": chunks_created,
+        "status": status,
+        "message": message,
+    }
+
+
+def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = None) -> Dict[str, Any]:
+    """Process a saved PDF using the existing extraction, chunking, embedding, and FAISS pipeline.
+
+    The active vector store is only replaced after extraction, chunking, embedding, and index
+    creation all succeed. This keeps the current index usable if a new upload fails.
+    """
+    if not pdf_path:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=document_name or "unknown.pdf",
+            chunks_created=None,
+            status="error",
+            message="No PDF path was provided.",
+        )
+
+    file_path = Path(pdf_path)
+    resolved_document_name = document_name or file_path.name
+
+    if not file_path.exists():
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"PDF file not found: {pdf_path}",
+        )
+
+    try:
+        pages_data = extract_text_from_pdf(str(file_path))
+        if not pages_data:
+            raise ValueError("The uploaded PDF did not produce any pages for extraction.")
+
+        meaningful_pages = [page for page in pages_data if str(page.get("text", "")).strip()]
+        if not meaningful_pages:
+            raise ValueError("The uploaded PDF did not contain readable extracted text.")
+    except FileNotFoundError as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"PDF file not found: {str(exc)}",
+        )
+    except ValueError as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"Extraction failed: {str(exc)}",
+        )
+    except Exception as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"Extraction failed: {str(exc)}",
+        )
+
+    try:
+        chunks_data = chunk_extracted_pages(meaningful_pages, resolved_document_name)
+        if not chunks_data:
+            raise ValueError("No chunks were created from the extracted PDF text.")
+    except ValueError as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"Chunking failed: {str(exc)}",
+        )
+    except Exception as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=None,
+            status="error",
+            message=f"Chunking failed: {str(exc)}",
+        )
+
+    try:
+        embedded_chunks = generate_embeddings_for_chunks(chunks_data)
+        if not embedded_chunks:
+            raise ValueError("Embedding generation did not produce any vectors.")
+        if len(embedded_chunks) != len(chunks_data):
+            raise ValueError(
+                "Embedding generation produced an incomplete result: "
+                f"expected {len(chunks_data)} embeddings, got {len(embedded_chunks)}."
+            )
+    except ValueError as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="error",
+            message=f"Embedding failed: {str(exc)}",
+        )
+    except Exception as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="error",
+            message=f"Embedding failed: {str(exc)}",
+        )
+
+    try:
+        index, metadata = create_faiss_index(embedded_chunks)
+    except ValueError as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="error",
+            message=f"Vector store creation failed: {str(exc)}",
+        )
+    except Exception as exc:
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="error",
+            message=f"Vector store creation failed: {str(exc)}",
+        )
+
+    target_dir = INDEX_PATH.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    temp_index_path = None
+    temp_metadata_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(target_dir),
+            prefix="index_",
+            suffix=".faiss",
+            delete=False,
+        ) as temp_index:
+            temp_index_path = temp_index.name
+
+        with tempfile.NamedTemporaryFile(
+            dir=str(target_dir),
+            prefix="metadata_",
+            suffix=".pkl",
+            delete=False,
+        ) as temp_metadata:
+            temp_metadata_path = temp_metadata.name
+
+        save_vector_store(index, metadata, temp_index_path, temp_metadata_path)
+
+        os.replace(temp_index_path, str(INDEX_PATH))
+        os.replace(temp_metadata_path, str(METADATA_PATH))
+
+        return _safe_process_upload_result(
+            success=True,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="ready",
+            message="PDF processed successfully and the active vector store was updated.",
+        )
+    except Exception as exc:
+        for temp_path in (temp_index_path, temp_metadata_path):
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+
+        return _safe_process_upload_result(
+            success=False,
+            document_name=resolved_document_name,
+            chunks_created=len(chunks_data),
+            status="error",
+            message=f"Vector store save failed: {str(exc)}",
+        )
 
 
 class AskRequest(BaseModel):
@@ -52,8 +272,108 @@ def root() -> dict:
             "health": "/health",
             "ask": "/ask",
             "assess": "/assess",
+            "upload": "/upload",
         },
     }
+
+
+@app.post("/upload")
+async def upload_document(file: UploadFile = File(...)) -> dict:
+    """Upload a PDF, rebuild the active vector store, and return processing status."""
+    if file is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "document_name": "unknown.pdf",
+                "chunks_created": None,
+                "status": "error",
+                "message": "No file was uploaded.",
+            },
+        )
+
+    original_name = file.filename or "uploaded.pdf"
+    safe_name = Path(original_name).name
+    if not safe_name.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "document_name": safe_name,
+                "chunks_created": None,
+                "status": "error",
+                "message": "Only PDF files are allowed.",
+            },
+        )
+
+    # Reject obvious non-PDF uploads even if the extension is not trustworthy.
+    content_type = (file.content_type or "").lower()
+    if content_type and content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "document_name": safe_name,
+                "chunks_created": None,
+                "status": "error",
+                "message": "Only PDF files are allowed.",
+            },
+        )
+
+    temp_dir = Path(tempfile.gettempdir()) / "rag_document_uploads"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_path = None
+    try:
+        unique_name = f"{uuid.uuid4().hex}.pdf"
+        saved_path = temp_dir / unique_name
+
+        contents = await file.read()
+        if not contents:
+            raise ValueError("Uploaded PDF is empty.")
+
+        with open(saved_path, "wb") as upload_file:
+            upload_file.write(contents)
+
+        result = _process_uploaded_pdf_file(str(saved_path), document_name=safe_name)
+
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result,
+            )
+
+        return result
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "success": False,
+                "document_name": safe_name,
+                "chunks_created": None,
+                "status": "error",
+                "message": f"Invalid PDF: {str(exc)}",
+            },
+        ) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "success": False,
+                "document_name": safe_name,
+                "chunks_created": None,
+                "status": "error",
+                "message": f"Processing failed: {str(exc)}",
+            },
+        ) from exc
+    finally:
+        if saved_path and saved_path.exists():
+            try:
+                saved_path.unlink()
+            except OSError:
+                pass
 
 
 @app.get("/health")

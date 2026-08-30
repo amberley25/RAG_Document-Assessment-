@@ -1,6 +1,6 @@
 import "./DocumentStatus.css";
 
-function DocumentStatus({ file, uploadStatus }) {
+function DocumentStatus({ file, uploadStatus, uploadMessage }) {
   if (!file || uploadStatus !== "complete") {
     return null;
   }
@@ -28,7 +28,7 @@ function DocumentStatus({ file, uploadStatus }) {
         </div>
       </div>
 
-      <p className="document-status__message">Document is ready for assessment.</p>
+      <p className="document-status__message">{uploadMessage || "Document is ready for assessment."}</p>
     </div>
   );
 }
