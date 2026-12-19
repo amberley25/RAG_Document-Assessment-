@@ -253,6 +253,17 @@ GEMINI_API_KEY=your_gemini_api_key_here
 
 Do not commit `.env` or any real secret value.
 
+Optional backend settings (set them in `.env` locally or in the Render service's Environment tab):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ALLOWED_ORIGINS` | localhost:5173, 127.0.0.1:5173 and `https://rag-document-assessment-frontend.onrender.com` | Comma-separated browser origins allowed by CORS |
+| `MAX_UPLOAD_MB` | `10` | Largest PDF accepted by `/upload`; larger files get HTTP 413 |
+| `GEMINI_GENERATION_MODEL` | `gemini-3.6-flash` | Gemini model used to write answers |
+| `GEMINI_THINKING_LEVEL` | `low` | Gemini thinking level; empty string uses the model default (slower) |
+| `RELEVANCE_THRESHOLD` | `0.8` | FAISS distance cutoff; if no chunk passes, the closest chunks are still sent to Gemini |
+| `ASSESS_MAX_WORKERS` | `4` | How many assessment criteria are answered in parallel |
+
 ### Install Frontend Dependencies
 
 ```powershell

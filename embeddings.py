@@ -100,17 +100,21 @@ def generate_embeddings_for_chunks(
         print(f"\n3. Processing batch {batch_start // batch_size + 1} ({batch_start}-{batch_end})...")
 
         try:
-            # Generate embeddings for this batch
-            for chunk in batch_chunks:
-                result = client.models.embed_content(
-                    model="gemini-embedding-001",
-                    contents=chunk['text']
+            # Embed the whole batch in one API call (batchEmbedContents) instead
+            # of one call per chunk, which made uploads slow. The response holds
+            # one embedding per input text, in the same order.
+            batch_result = client.models.embed_content(
+                model="gemini-embedding-001",
+                contents=[chunk['text'] for chunk in batch_chunks]
+            )
+            batch_vectors = [item.values for item in (batch_result.embeddings or [])]
+            if len(batch_vectors) != len(batch_chunks):
+                raise ValueError(
+                    f"Batch embedding returned {len(batch_vectors)} vectors "
+                    f"for {len(batch_chunks)} chunks"
                 )
 
-                # Extract embedding vector from response
-                # Google Gemini API returns embeddings as a list
-                embedding_vector = result.embeddings[0].values
-
+            for chunk, embedding_vector in zip(batch_chunks, batch_vectors):
                 # Detect embedding dimension from first result
                 if embedding_dim is None:
                     embedding_dim = len(embedding_vector)
