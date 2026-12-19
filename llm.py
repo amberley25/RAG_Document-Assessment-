@@ -1,7 +1,9 @@
 import os
+import time
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
+from google.genai import types
 
 from embeddings import get_gemini_client
 
@@ -15,6 +17,12 @@ DEFAULT_GENERATION_MODEL = os.getenv("GEMINI_GENERATION_MODEL", "gemini-3.6-flas
 # Application-level heuristic: FAISS L2 distance is a relative similarity score,
 # not a probability. It is tuned for this document corpus and should remain
 # configurable via the environment so we can adjust it without changing code.
+# How much the model "thinks" before answering. Gemini 3.x Flash defaults to
+# "medium", which made live answers take minutes. Grounded answers from a short
+# context do not need deep reasoning, so default to "low". Set the env var to an
+# empty string to fall back to the model's own default.
+GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "low").strip()
+
 RELEVANCE_THRESHOLD = float(os.getenv("RELEVANCE_THRESHOLD", "0.8"))
 NO_ANSWER_RESPONSE = "I could not find the answer in the uploaded document."
 
@@ -122,6 +130,22 @@ def generate_grounded_answer(
             seen_chunk_ids.add(chunk_id)
 
     if not relevant_results:
+        # Broad questions ("What is this document about?") rarely land close to
+        # any single chunk, so the distance cutoff rejected them all. Instead of
+        # answering "not found" without asking the model, pass the closest chunks
+        # anyway; the prompt still tells Gemini to say "not found" when they do
+        # not contain the answer.
+        for result in retrieval_results:
+            chunk_id = result.get("chunk_id")
+            if chunk_id and chunk_id not in seen_chunk_ids:
+                relevant_results.append(result)
+                seen_chunk_ids.add(chunk_id)
+        print(
+            f"[INFO] No chunk within relevance threshold {threshold}; "
+            f"sending the {len(relevant_results)} closest chunk(s) to Gemini."
+        )
+
+    if not relevant_results:
         return {
             "answer": NO_ANSWER_RESPONSE,
             "sources": [],
@@ -145,9 +169,20 @@ def generate_grounded_answer(
 
     try:
         client = get_gemini_client()
+        config = None
+        if GEMINI_THINKING_LEVEL:
+            config = types.GenerateContentConfig(
+                thinking_config=types.ThinkingConfig(thinking_level=GEMINI_THINKING_LEVEL)
+            )
+        started = time.perf_counter()
         response = client.models.generate_content(
             model=DEFAULT_GENERATION_MODEL,
             contents=prompt,
+            config=config,
+        )
+        print(
+            f"[TIMING] Gemini generation ({DEFAULT_GENERATION_MODEL}, thinking="
+            f"{GEMINI_THINKING_LEVEL or 'model default'}) took {time.perf_counter() - started:.1f}s"
         )
         answer = _extract_text_from_response(response)
     except Exception as exc:
@@ -155,6 +190,13 @@ def generate_grounded_answer(
 
     if not answer:
         raise ValueError("Gemini returned an empty answer")
+
+    if NO_ANSWER_RESPONSE.lower().rstrip(".") in answer.lower():
+        return {
+            "answer": answer,
+            "sources": [],
+            "retrieval_results": retrieval_results,
+        }
 
     deduped_sources = []
     seen_sources = set()
