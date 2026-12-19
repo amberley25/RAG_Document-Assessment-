@@ -6,6 +6,7 @@ import EmptyState from "../components/EmptyState";
 import LoadingState from "../components/LoadingState";
 import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
+import { apiUrl } from "../config/api";
 import "./Documents.css";
 
 function Documents() {
@@ -61,7 +62,7 @@ function Documents() {
       const formData = new FormData();
       formData.append("file", selectedFile, selectedFile.name);
 
-      const uploadResponse = await fetch("https://rag-document-assessment.onrender.com//upload", {
+      const uploadResponse = await fetch(apiUrl("/upload"), {
         method: "POST",
         body: formData,
       });
@@ -105,7 +106,7 @@ function Documents() {
     setResponse(null);
 
     try {
-      const response = await fetch("https://rag-document-assessment.onrender.com//ask", {
+      const response = await fetch(apiUrl("/ask"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
