@@ -5,11 +5,12 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
+from auth import auth_enabled, get_current_user
 from document_assessor import assess_document
 from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
@@ -297,12 +298,16 @@ def root() -> dict:
             "ask": "/ask",
             "assess": "/assess",
             "upload": "/upload",
+            "me": "/me",
         },
     }
 
 
 @app.post("/upload")
-async def upload_document(file: UploadFile = File(...)) -> dict:
+async def upload_document(
+    file: UploadFile = File(...),
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> dict:
     """Upload a PDF, rebuild the active vector store, and return processing status."""
     if file is None:
         raise HTTPException(
@@ -428,11 +433,21 @@ def health_check() -> dict:
     return {
         "status": "healthy",
         "service": "RAG Document Assessment API",
+        "auth_enabled": auth_enabled(),
     }
 
 
+@app.get("/me")
+def read_current_user(user: Optional[Dict[str, Any]] = Depends(get_current_user)) -> dict:
+    """Return the signed-in user, so the frontend can confirm its session with the backend."""
+    return {"auth_enabled": auth_enabled(), "user": user}
+
+
 @app.post("/ask")
-def ask_question(payload: AskRequest) -> dict:
+def ask_question(
+    payload: AskRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> dict:
     """Ask a grounded question through the existing RAG pipeline."""
     try:
         result = run_rag_pipeline(question=payload.question, top_k=payload.top_k)
@@ -455,7 +470,10 @@ def ask_question(payload: AskRequest) -> dict:
 
 
 @app.post("/assess")
-def assess_criteria(payload: AssessRequest) -> dict:
+def assess_criteria(
+    payload: AssessRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> dict:
     """Assess a document against multiple criteria using the existing assessment module."""
     try:
         criteria_payload = [

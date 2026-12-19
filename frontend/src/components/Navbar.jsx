@@ -1,7 +1,17 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import "./Navbar.css";
 
 function Navbar() {
+  const { authConfigured, user, signOut } = useAuth();
+  const navigate = useNavigate();
+  const displayName = user?.user_metadata?.full_name || user?.email;
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate("/login");
+  };
+
   return (
     <header className="navbar">
       <div className="navbar__inner">
@@ -17,6 +27,26 @@ function Navbar() {
           <NavLink to="/documents" className={({ isActive }) => `navbar__link ${isActive ? "active" : ""}`}>
             Documents
           </NavLink>
+          {authConfigured && !user && (
+            <>
+              <NavLink to="/login" className={({ isActive }) => `navbar__link ${isActive ? "active" : ""}`}>
+                Sign in
+              </NavLink>
+              <NavLink to="/signup" className="navbar__link navbar__link--primary">
+                Sign up
+              </NavLink>
+            </>
+          )}
+          {user && (
+            <>
+              <span className="navbar__user" title={user.email}>
+                {displayName}
+              </span>
+              <button type="button" className="navbar__link navbar__signout" onClick={handleSignOut}>
+                Sign out
+              </button>
+            </>
+          )}
         </nav>
       </div>
     </header>

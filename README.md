@@ -263,6 +263,19 @@ Optional backend settings (set them in `.env` locally or in the Render service's
 | `GEMINI_THINKING_LEVEL` | `low` | Gemini thinking level; empty string uses the model default (slower) |
 | `RELEVANCE_THRESHOLD` | `0.8` | FAISS distance cutoff; if no chunk passes, the closest chunks are still sent to Gemini |
 | `ASSESS_MAX_WORKERS` | `4` | How many assessment criteria are answered in parallel |
+| `SUPABASE_URL` | unset | Supabase project URL. When set, `/upload`, `/ask`, `/assess` and `/me` require a signed-in user (`Authorization: Bearer <token>`); when unset, auth is off |
+| `SUPABASE_JWT_SECRET` | unset | Only for Supabase projects on the legacy shared JWT secret; newer projects are verified through their public signing keys and need no secret |
+
+### Accounts (login and signup)
+
+Accounts use Supabase Auth. The frontend signs users in with the Supabase JS client and sends the access token to the backend, which verifies it in `auth.py`. Passwords never reach this backend.
+
+1. Create a Supabase project and enable the Email provider (Authentication → Sign In / Providers).
+2. In Authentication → URL Configuration, set the Site URL to the frontend URL and add `<frontend URL>/login` to the redirect URLs.
+3. Backend (Render web service): set `SUPABASE_URL`.
+4. Frontend (Render static site): set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (Project Settings → API), then redeploy. Never use the `service_role` key in the frontend.
+
+Run the auth tests with `python -m pytest test_auth.py` (no network or Gemini key needed).
 
 ### Install Frontend Dependencies
 
