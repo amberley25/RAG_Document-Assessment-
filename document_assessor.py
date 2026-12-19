@@ -1,9 +1,15 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
 from rag_pipeline import run_rag_pipeline
 
 
 VALID_STATUSES = {"FOUND", "PARTIALLY_FOUND", "NOT_FOUND", "ERROR"}
+
+# Criteria are independent, so they are answered in parallel instead of one
+# after another. Keep this small to stay inside Gemini rate limits.
+MAX_PARALLEL_CRITERIA = max(1, int(os.getenv("ASSESS_MAX_WORKERS", "4")))
 
 
 def _validate_criteria(criteria: List[Dict[str, str]]) -> None:
@@ -85,7 +91,9 @@ def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str,
     not_found = 0
     errors = 0
 
-    for index, item in enumerate(criteria, start=1):
+    total = len(criteria)
+
+    def _assess_one(index: int, item: Dict[str, str]) -> Dict[str, Any]:
         criterion = str(item["criterion"]).strip()
         question = str(item["question"]).strip()
 
@@ -99,11 +107,11 @@ def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str,
             "error": None,
         }
 
-        print(f"\n[ASSESSMENT {index}/{len(criteria)}] Criterion: {criterion}")
-        print(f"[ASSESSMENT {index}/{len(criteria)}] Question: {question}")
+        print(f"\n[ASSESSMENT {index}/{total}] Criterion: {criterion}")
+        print(f"[ASSESSMENT {index}/{total}] Question: {question}")
 
         try:
-            print(f"[ASSESSMENT {index}/{len(criteria)}] Calling run_rag_pipeline(...)")
+            print(f"[ASSESSMENT {index}/{total}] Calling run_rag_pipeline(...)")
             pipeline_result = run_rag_pipeline(question=question, top_k=top_k)
 
             answer = pipeline_result.get("answer", "")
@@ -116,16 +124,9 @@ def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str,
             result["status"] = _classify_answer(answer, evidence, sources)
             result["error"] = None
 
-            print(f"[ASSESSMENT {index}/{len(criteria)}] Status: {result['status']}")
-            print(f"[ASSESSMENT {index}/{len(criteria)}] Evidence chunks: {len(evidence)}")
-            print(f"[ASSESSMENT {index}/{len(criteria)}] Sources: {len(sources)}")
-
-            if result["status"] == "FOUND":
-                found += 1
-            elif result["status"] == "PARTIALLY_FOUND":
-                partially_found += 1
-            elif result["status"] == "NOT_FOUND":
-                not_found += 1
+            print(f"[ASSESSMENT {index}/{total}] Status: {result['status']}")
+            print(f"[ASSESSMENT {index}/{total}] Evidence chunks: {len(evidence)}")
+            print(f"[ASSESSMENT {index}/{total}] Sources: {len(sources)}")
 
         except Exception as exc:
             result["answer"] = ""
@@ -133,12 +134,28 @@ def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str,
             result["sources"] = []
             result["evidence"] = []
             result["error"] = str(exc)
-            errors += 1
 
             print(f"[ERROR] Criterion '{criterion}' failed: {exc}")
             print(f"[ERROR] Continuing to next criterion...")
 
-        assessment_results.append(result)
+        return result
+
+    workers = min(MAX_PARALLEL_CRITERIA, total)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        # map() returns results in the original criteria order.
+        assessment_results = list(
+            executor.map(_assess_one, range(1, total + 1), criteria)
+        )
+
+    for result in assessment_results:
+        if result["status"] == "FOUND":
+            found += 1
+        elif result["status"] == "PARTIALLY_FOUND":
+            partially_found += 1
+        elif result["status"] == "NOT_FOUND":
+            not_found += 1
+        elif result["status"] == "ERROR":
+            errors += 1
 
     final_result = {
         "total_criteria": len(criteria),
