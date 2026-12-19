@@ -1,0 +1,179 @@
+.assessment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.assessment-form__title {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #0f172a;
+}
+
+.criteria-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.criteria-row {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1rem;
+  border: 1px solid #e7edf5;
+  border-radius: 1rem;
+  background: #fbfdff;
+}
+
+.criteria-row__fields {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.criteria-row__label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #344054;
+}
+
+.criteria-row__input {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid #d9e2f0;
+  border-radius: 0.7rem;
+  font: inherit;
+  color: #0f172a;
+  background: #f8fbff;
+}
+
+.criteria-row__input:focus {
+  outline: none;
+  border-color: #8ab4ff;
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.12);
+}
+
+.criteria-row__question.question-form__textarea {
+  min-height: 70px;
+}
+
+.criteria-row__remove {
+  margin-top: 1.4rem;
+}
+
+.assessment-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.assessment-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.assessment-summary__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.9rem 1rem;
+  border-radius: 0.9rem;
+  border: 1px solid #e7edf5;
+  background: #f8fafc;
+  color: #475467;
+}
+
+.assessment-summary__item strong {
+  font-size: 1.6rem;
+  color: #0f172a;
+}
+
+.assessment-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.assessment-result {
+  padding: 1.1rem 1.2rem;
+  border: 1px solid #e7edf5;
+  border-radius: 1rem;
+  background: #ffffff;
+}
+
+.assessment-result__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.assessment-result__header h4 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.assessment-result__question {
+  margin: 0.35rem 0 0.8rem;
+  color: #667085;
+  font-size: 0.9rem;
+}
+
+.assessment-result__error {
+  color: #b42318;
+}
+
+.assessment-result__sources summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #1d4ed8;
+  margin-top: 0.6rem;
+}
+
+.status-badge {
+  flex-shrink: 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.status-found {
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.status-partially_found {
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.status-not_found {
+  background: #f2f4f7;
+  color: #475467;
+}
+
+.status-error {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+@media (max-width: 640px) {
+  .criteria-row {
+    flex-direction: column;
+  }
+
+  .criteria-row__remove {
+    margin-top: 0;
+  }
+}
