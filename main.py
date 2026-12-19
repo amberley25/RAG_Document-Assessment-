@@ -1,10 +1,12 @@
 import os
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
@@ -21,12 +23,24 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# Browser origins allowed to call this API. Override on Render with a
+# comma-separated ALLOWED_ORIGINS env var (no trailing slashes).
+DEFAULT_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://rag-document-assessment-frontend.onrender.com",
+]
+
+
+def _get_allowed_origins() -> List[str]:
+    raw = os.getenv("ALLOWED_ORIGINS", "")
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return origins or DEFAULT_ALLOWED_ORIGINS
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=_get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["POST", "GET", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -36,6 +50,15 @@ app.add_middleware(
 BASE_DIR = Path(__file__).resolve().parent
 INDEX_PATH = BASE_DIR / "vector_store" / "index.faiss"
 METADATA_PATH = BASE_DIR / "vector_store" / "metadata.pkl"
+
+# Largest PDF accepted by /upload, in megabytes. Configurable via MAX_UPLOAD_MB.
+MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
+MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
+UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
+
+# Uploads now run in worker threads, so two could finish at once. This lock keeps
+# the index and metadata files from being swapped in by different uploads.
+_VECTOR_STORE_WRITE_LOCK = threading.Lock()
 
 
 def _safe_process_upload_result(
@@ -206,8 +229,9 @@ def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = Non
 
         save_vector_store(index, metadata, temp_index_path, temp_metadata_path)
 
-        os.replace(temp_index_path, str(INDEX_PATH))
-        os.replace(temp_metadata_path, str(METADATA_PATH))
+        with _VECTOR_STORE_WRITE_LOCK:
+            os.replace(temp_index_path, str(INDEX_PATH))
+            os.replace(temp_metadata_path, str(METADATA_PATH))
 
         return _safe_process_upload_result(
             success=True,
@@ -328,14 +352,36 @@ async def upload_document(file: UploadFile = File(...)) -> dict:
         unique_name = f"{uuid.uuid4().hex}.pdf"
         saved_path = temp_dir / unique_name
 
-        contents = await file.read()
-        if not contents:
+        # Stream the upload to disk in pieces so an oversized file is rejected
+        # without being held in memory.
+        total_bytes = 0
+        with open(saved_path, "wb") as upload_file:
+            while True:
+                piece = await file.read(UPLOAD_READ_CHUNK_BYTES)
+                if not piece:
+                    break
+                total_bytes += len(piece)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail={
+                            "success": False,
+                            "document_name": safe_name,
+                            "chunks_created": None,
+                            "status": "error",
+                            "message": f"PDF is larger than the {MAX_UPLOAD_MB:g} MB upload limit.",
+                        },
+                    )
+                upload_file.write(piece)
+
+        if total_bytes == 0:
             raise ValueError("Uploaded PDF is empty.")
 
-        with open(saved_path, "wb") as upload_file:
-            upload_file.write(contents)
-
-        result = _process_uploaded_pdf_file(str(saved_path), document_name=safe_name)
+        # Extraction, embedding and indexing are blocking work. Run them in a
+        # worker thread so /health and other requests keep responding.
+        result = await run_in_threadpool(
+            _process_uploaded_pdf_file, str(saved_path), document_name=safe_name
+        )
 
         if not result.get("success"):
             raise HTTPException(
