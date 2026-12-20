@@ -36,7 +36,7 @@ def gemini(monkeypatch):
     holder = SimpleNamespace(pieces=["The answer ", "is ", "forty-two."])
     monkeypatch.setattr(llm, "get_gemini_client", lambda: SimpleNamespace(models=FakeModels(holder.pieces)))
     retrieved = [{"chunk_id": "c1", "document": "alice.pdf", "page_number": 3, "text": "42", "distance": 0.1}]
-    monkeypatch.setattr(rag_pipeline, "retrieve_relevant_chunks", lambda **kw: retrieved)
+    monkeypatch.setattr(rag_pipeline, "retrieve_chunks", lambda **kw: retrieved)
     return holder
 
 

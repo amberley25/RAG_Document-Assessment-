@@ -30,6 +30,9 @@ function Navbar() {
           <NavLink to="/assessment" className={({ isActive }) => `navbar__link ${isActive ? "active" : ""}`}>
             Assessment
           </NavLink>
+          <NavLink to="/evaluation" className={({ isActive }) => `navbar__link ${isActive ? "active" : ""}`}>
+            Evaluation
+          </NavLink>
           {authConfigured && !user && (
             <>
               <NavLink to="/login" className={({ isActive }) => `navbar__link ${isActive ? "active" : ""}`}>
