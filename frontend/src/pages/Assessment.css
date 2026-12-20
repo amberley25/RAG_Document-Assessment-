@@ -177,3 +177,52 @@
     margin-top: 0;
   }
 }
+
+.assessment-results__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.assessment-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.assessment-result__badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.confidence-badge {
+  flex-shrink: 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid #d0d5dd;
+  color: #344054;
+  background: #f8fafc;
+}
+
+.confidence-high {
+  border-color: #86d3b4;
+  color: #05603a;
+  background: #ecfdf3;
+}
+
+.confidence-medium {
+  border-color: #fcd28c;
+  color: #93370d;
+  background: #fffaeb;
+}
+
+.confidence-low {
+  border-color: #d0d5dd;
+  color: #475467;
+}

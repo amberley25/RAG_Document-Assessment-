@@ -43,7 +43,7 @@ def client(monkeypatch, tmp_path):
 
     # Fake PDF text and embeddings; the document name decides the vector so
     # each user's index is distinguishable.
-    monkeypatch.setattr(main, "extract_text_from_pdf", lambda path: [{"page_number": 1, "text": "hello"}])
+    monkeypatch.setattr(main, "extract_text_from_pdf", lambda path, **_: [{"page_number": 1, "text": "hello"}])
 
     def fake_embed(chunks):
         return [dict(c, embedding=[float(len(c["document"])), 1.0, 0.0]) for c in chunks]
@@ -153,7 +153,7 @@ def test_assess_uses_chosen_documents(client, monkeypatch):
 
 def test_failed_upload_leaves_library_unchanged(client, monkeypatch, tmp_path):
     upload(client, ALICE, "good.pdf")
-    monkeypatch.setattr(main, "extract_text_from_pdf", lambda path: [{"page_number": 1, "text": "  "}])
+    monkeypatch.setattr(main, "extract_text_from_pdf", lambda path, **_: [{"page_number": 1, "text": "  "}])
     assert upload(client, ALICE, "empty.pdf").status_code == 400
     assert [d["name"] for d in library(client, ALICE)] == ["good.pdf"]
     leftovers = [p.name for p in (tmp_path / "users" / ALICE / "docs").iterdir() if p.name.endswith(".partial")]

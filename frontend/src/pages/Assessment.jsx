@@ -7,6 +7,7 @@ import useLibrary from "../hooks/useLibrary";
 import { citationNumber } from "../lib/citations";
 import { apiUrl } from "../config/api";
 import { getAuthHeaders } from "../lib/supabase";
+import { downloadAssessmentReport } from "../lib/reportExport";
 import "./Documents.css";
 import "./Assessment.css";
 
@@ -45,6 +46,10 @@ function Assessment() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [result, setResult] = useState(null);
+  // Names of the documents the current result was assessed against (for the report).
+  const [assessedDocuments, setAssessedDocuments] = useState([]);
+  const [exporting, setExporting] = useState("");
+  const [exportError, setExportError] = useState("");
   // Per result (by position): which citation was clicked, and whether its evidence list is open.
   const [activeCitations, setActiveCitations] = useState({});
   const [openEvidence, setOpenEvidence] = useState({});
@@ -100,6 +105,7 @@ function Assessment() {
     setLoading(true);
     setErrorMessage("");
     setResult(null);
+    setExportError("");
     setActiveCitations({});
     setOpenEvidence({});
 
@@ -127,6 +133,11 @@ function Assessment() {
       }
 
       setResult(data);
+      setAssessedDocuments(
+        library.unavailable
+          ? []
+          : library.documents.filter((doc) => library.selectedIds.includes(doc.id)).map((doc) => doc.name),
+      );
     } catch (error) {
       setErrorMessage(error.message || "Unable to connect to the backend.");
     } finally {
@@ -135,6 +146,21 @@ function Assessment() {
   };
 
   const results = Array.isArray(result?.assessment_results) ? result.assessment_results : [];
+
+  const handleExport = async (format) => {
+    if (exporting || !result) {
+      return;
+    }
+    setExporting(format);
+    setExportError("");
+    try {
+      await downloadAssessmentReport(format, result, assessedDocuments);
+    } catch (error) {
+      setExportError(error.message || "The report could not be downloaded.");
+    } finally {
+      setExporting("");
+    }
+  };
 
   return (
     <main className="documents-page">
@@ -245,7 +271,32 @@ function Assessment() {
 
         {!loading && result && (
           <div className="answer-section">
-            <h3>Results</h3>
+            <div className="assessment-results__header">
+              <h3>Results</h3>
+              <div className="assessment-export">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => handleExport("pdf")}
+                  disabled={Boolean(exporting) || results.length === 0}
+                >
+                  {exporting === "pdf" ? "Preparing PDF..." : "Download PDF"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => handleExport("csv")}
+                  disabled={Boolean(exporting) || results.length === 0}
+                >
+                  {exporting === "csv" ? "Preparing CSV..." : "Download CSV"}
+                </button>
+              </div>
+            </div>
+            {exportError && (
+              <p className="assessment-result__error" role="alert">
+                {exportError}
+              </p>
+            )}
 
             <div className="assessment-summary">
               <div className="assessment-summary__item">
@@ -282,9 +333,19 @@ function Assessment() {
                   <li key={`${item?.criterion}-${index}`} className="assessment-result">
                     <div className="assessment-result__header">
                       <h4>{item?.criterion}</h4>
-                      <span className={`status-badge status-${statusKey}`}>
-                        {STATUS_LABELS[item?.status] || item?.status || "Unknown"}
-                      </span>
+                      <div className="assessment-result__badges">
+                        {typeof item?.confidence === "number" && (
+                          <span
+                            className={`confidence-badge confidence-${String(item.confidence_label || "low").toLowerCase()}`}
+                            title="How strongly the cited evidence supports this answer (0-100). A guide, not a probability."
+                          >
+                            Confidence {item.confidence}/100
+                          </span>
+                        )}
+                        <span className={`status-badge status-${statusKey}`}>
+                          {STATUS_LABELS[item?.status] || item?.status || "Unknown"}
+                        </span>
+                      </div>
                     </div>
                     <p className="assessment-result__question">{item?.question}</p>
 
