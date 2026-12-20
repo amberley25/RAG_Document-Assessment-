@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import SourceCard from "../components/SourceCard";
 import CitedAnswer from "../components/CitedAnswer";
+import DocumentLibrary from "../components/DocumentLibrary";
+import useLibrary from "../hooks/useLibrary";
 import { citationNumber } from "../lib/citations";
 import { apiUrl } from "../config/api";
 import { getAuthHeaders } from "../lib/supabase";
@@ -46,6 +48,8 @@ function Assessment() {
   // Per result (by position): which citation was clicked, and whether its evidence list is open.
   const [activeCitations, setActiveCitations] = useState({});
   const [openEvidence, setOpenEvidence] = useState({});
+  const library = useLibrary();
+  const noDocumentsChosen = !library.unavailable && library.selectedIds.length === 0;
 
   const showCitation = (resultIndex, citation) => {
     setActiveCitations((current) => ({ ...current, [resultIndex]: citation }));
@@ -84,6 +88,15 @@ function Assessment() {
       return;
     }
 
+    if (noDocumentsChosen) {
+      setErrorMessage(
+        library.documents.length === 0
+          ? "Upload a PDF on the Documents page first."
+          : "Tick at least one document to assess.",
+      );
+      return;
+    }
+
     setLoading(true);
     setErrorMessage("");
     setResult(null);
@@ -103,6 +116,7 @@ function Assessment() {
             question: row.question.trim(),
           })),
           top_k: 5,
+          ...(library.unavailable ? {} : { document_ids: library.selectedIds }),
         }),
       });
 
@@ -128,18 +142,30 @@ function Assessment() {
         <span className="documents-hero__label">Document Verification</span>
         <h1>Criteria Assessment</h1>
         <p>
-          Check whether the document you processed contains the information you need. Each criterion is answered from
-          the document, with the evidence it was based on.
+          Check whether your documents contain the information you need. Each criterion is answered from the
+          documents you tick, with the evidence (document and page) it was based on.
         </p>
       </header>
 
       <section className="documents-panel">
-        <div className="upload-block__waiting">
-          <p>
-            The assessment runs on the most recently processed document. <Link to="/documents">Upload a PDF on the
-            Documents page</Link> first.
-          </p>
-        </div>
+        {library.unavailable ? (
+          <div className="upload-block__waiting">
+            <p>
+              The assessment runs on the most recently processed document. <Link to="/documents">Upload a PDF on the
+              Documents page</Link> first.
+            </p>
+          </div>
+        ) : (
+          <DocumentLibrary
+            library={library}
+            title="Documents to assess"
+            emptyHint={
+              <>
+                No documents yet. <Link to="/documents">Upload a PDF on the Documents page</Link> first.
+              </>
+            }
+          />
+        )}
 
         <form className="assessment-form" onSubmit={handleSubmit}>
           <h2 className="assessment-form__title">Assessment criteria</h2>
@@ -190,7 +216,11 @@ function Assessment() {
             <button type="button" className="secondary-button" onClick={addRow} disabled={loading}>
               Add criterion
             </button>
-            <button type="submit" className="primary-button" disabled={loading || filledRows.length === 0}>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={loading || filledRows.length === 0 || noDocumentsChosen}
+            >
               {loading ? "Assessing..." : `Run assessment (${filledRows.length})`}
             </button>
           </div>

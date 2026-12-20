@@ -266,7 +266,8 @@ Optional backend settings (set them in `.env` locally or in the Render service's
 | `SUPABASE_URL` | unset | Supabase project URL. When set, `/upload`, `/ask`, `/assess` and `/me` require a signed-in user (`Authorization: Bearer <token>`); when unset, auth is off |
 | `SUPABASE_PUBLISHABLE_KEY` | unset | Supabase publishable (anon) key. Lets the backend check legacy HS256 tokens by asking Supabase; set it alongside `SUPABASE_URL` |
 | `SUPABASE_JWT_SECRET` | unset | Optional, legacy HS256 projects only: checks tokens locally instead of asking Supabase. Asymmetric-key tokens are checked via the project's public JWKS |
-| `DATA_DIR` | project folder | Where each signed-in user's index is saved (`<DATA_DIR>/users/<user id>/`). On Render, set it to the persistent disk's mount path, e.g. `/var/data` |
+| `DATA_DIR` | project folder | Where each signed-in user's library is saved (`<DATA_DIR>/users/<user id>/docs/<document id>/`). On Render, set it to the persistent disk's mount path, e.g. `/var/data` |
+| `MAX_DOCUMENTS` | `20` | Most PDFs one user can keep in their library; another upload gets HTTP 409 until one is deleted |
 
 ### Accounts (login and signup)
 
@@ -281,7 +282,7 @@ Run the auth tests with `python -m pytest test_auth.py` (no network or Gemini ke
 
 ### Per-user documents and persistent storage
 
-When sign-in is on, each user has their own FAISS index and metadata in `<DATA_DIR>/users/<Supabase user id>/` (see `user_store.py`). Uploading a PDF replaces only that user's index, and `/ask` and `/assess` search only that user's index. A user who has not uploaded anything gets HTTP 404 with "Upload a PDF on the Documents page first". When sign-in is off, the shared `vector_store/` folder is used as before.
+When sign-in is on, each user has their own document library in `<DATA_DIR>/users/<Supabase user id>/docs/` (see `user_store.py`). Every uploaded PDF becomes its own document there (`index.faiss`, `metadata.pkl`, `info.json`), so uploading adds to the library instead of replacing it. `GET /documents` lists the user's PDFs and `DELETE /documents/{id}` removes one. `/ask`, `/ask/stream` and `/assess` take an optional `document_ids` list; without it they search every document in the library, and the chosen documents' chunks are ranked together, so each source names its document and page. A user with no documents gets HTTP 404 with "Upload a PDF on the Documents page first". A user's index from the older one-index layout is moved into the library automatically the first time it is used. When sign-in is off, the library lives in the project's `vector_store/docs/` folder.
 
 Render's free plan wipes the server's disk on every restart and redeploy, and free services can't attach a disk. To keep uploads:
 

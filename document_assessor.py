@@ -1,7 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from rag_pipeline import run_rag_pipeline
 
@@ -76,11 +76,13 @@ def assess_document(
     top_k: int = 5,
     index_path: Optional[Path] = None,
     metadata_path: Optional[Path] = None,
+    stores: Optional[List[Tuple[Path, Path]]] = None,
 ) -> Dict[str, Any]:
     """Assess a document against a list of criteria using the RAG pipeline.
 
     index_path / metadata_path choose which vector store to search (defaults to
-    the shared vector_store/ files).
+    the shared vector_store/ files). stores, if given, is a list of
+    (index_path, metadata_path) pairs searched together.
     """
     print("\n" + "=" * 90)
     print("DOCUMENT ASSESSMENT")
@@ -127,6 +129,7 @@ def assess_document(
                 top_k=top_k,
                 index_path=index_path,
                 metadata_path=metadata_path,
+                stores=stores,
             )
 
             answer = pipeline_result.get("answer", "")

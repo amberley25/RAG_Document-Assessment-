@@ -1,4 +1,4 @@
-"""Tests for per-user document indexes.
+"""Tests for per-user document libraries (several PDFs per user).
 
 Run with: python -m pytest test_user_store.py
 No network or Gemini calls: extraction and embeddings are replaced with stubs,
@@ -52,10 +52,14 @@ def client(monkeypatch, tmp_path):
 
     calls = []
 
-    def fake_pipeline(question, top_k, index_path=None, metadata_path=None):
-        _, metadata = load_vector_store(str(index_path), str(metadata_path))
-        calls.append(index_path)
-        return {"answer": metadata[0]["document"]}
+    def fake_pipeline(question, top_k, stores=None, **_):
+        # Answer with the names of the documents that were searched.
+        names = []
+        for index_path, metadata_path in stores:
+            _, metadata = load_vector_store(str(index_path), str(metadata_path))
+            names.append(metadata[0]["document"])
+        calls.append(stores)
+        return {"answer": ",".join(names)}
 
     monkeypatch.setattr(main, "run_rag_pipeline", fake_pipeline)
     test_client = TestClient(main.app)
@@ -71,30 +75,123 @@ def upload(client, user_id, name):
     )
 
 
-def test_each_user_gets_their_own_index(client, tmp_path):
+def library(client, user_id):
+    return client.get("/documents", headers=headers_for(user_id)).json()["documents"]
+
+
+def ask(client, user_id, document_ids=None):
+    body = {"question": "q"}
+    if document_ids is not None:
+        body["document_ids"] = document_ids
+    return client.post("/ask", json=body, headers=headers_for(user_id))
+
+
+def test_each_user_gets_their_own_library(client, tmp_path):
     assert upload(client, ALICE, "alice.pdf").status_code == 200
     assert upload(client, BOB, "bob-report.pdf").status_code == 200
 
-    assert (tmp_path / "users" / ALICE / "index.faiss").exists()
-    assert (tmp_path / "users" / BOB / "metadata.pkl").exists()
+    assert [d["name"] for d in library(client, ALICE)] == ["alice.pdf"]
+    assert [d["name"] for d in library(client, BOB)] == ["bob-report.pdf"]
+    alice_doc = library(client, ALICE)[0]["id"]
+    assert (tmp_path / "users" / ALICE / "docs" / alice_doc / "index.faiss").exists()
 
-    ask = lambda uid: client.post("/ask", json={"question": "q"}, headers=headers_for(uid)).json()
-    assert ask(ALICE) == {"answer": "alice.pdf"}
-    assert ask(BOB) == {"answer": "bob-report.pdf"}
+    assert ask(client, ALICE).json() == {"answer": "alice.pdf"}
+    assert ask(client, BOB).json() == {"answer": "bob-report.pdf"}
 
 
-def test_new_upload_replaces_only_that_users_index(client):
-    upload(client, ALICE, "alice.pdf")
+def test_uploads_add_documents_instead_of_replacing(client):
+    first = upload(client, ALICE, "alice.pdf").json()
+    second = upload(client, ALICE, "alice-v2.pdf").json()
     upload(client, BOB, "bob.pdf")
-    upload(client, ALICE, "alice-v2.pdf")
 
-    ask = lambda uid: client.post("/ask", json={"question": "q"}, headers=headers_for(uid)).json()
-    assert ask(ALICE) == {"answer": "alice-v2.pdf"}
-    assert ask(BOB) == {"answer": "bob.pdf"}
+    docs = library(client, ALICE)
+    assert [d["id"] for d in docs] == [first["document_id"], second["document_id"]]
+    assert docs[0]["pages"] == 1 and docs[0]["chunks"] == 1 and docs[0]["uploaded_at"]
+
+    # No document_ids: all of Alice's documents, none of Bob's.
+    assert ask(client, ALICE).json() == {"answer": "alice.pdf,alice-v2.pdf"}
+    # Only the ones she picked.
+    assert ask(client, ALICE, [second["document_id"]]).json() == {"answer": "alice-v2.pdf"}
+
+
+def test_cannot_search_or_delete_someone_elses_document(client):
+    bob_doc = upload(client, BOB, "bob.pdf").json()["document_id"]
+    upload(client, ALICE, "alice.pdf")
+
+    assert ask(client, ALICE, [bob_doc]).status_code == 404
+    assert client.delete(f"/documents/{bob_doc}", headers=headers_for(ALICE)).status_code == 404
+    assert [d["name"] for d in library(client, BOB)] == ["bob.pdf"]
+
+
+def test_delete_removes_only_that_document(client, tmp_path):
+    keep = upload(client, ALICE, "keep.pdf").json()["document_id"]
+    drop = upload(client, ALICE, "drop.pdf").json()["document_id"]
+
+    response = client.delete(f"/documents/{drop}", headers=headers_for(ALICE))
+    assert response.status_code == 200
+    assert [d["id"] for d in response.json()["documents"]] == [keep]
+    assert not (tmp_path / "users" / ALICE / "docs" / drop).exists()
+    assert ask(client, ALICE).json() == {"answer": "keep.pdf"}
+    assert client.delete(f"/documents/{drop}", headers=headers_for(ALICE)).status_code == 404
+    assert client.delete("/documents/..%2F..", headers=headers_for(ALICE)).status_code == 404
+
+
+def test_assess_uses_chosen_documents(client, monkeypatch):
+    seen = {}
+
+    def fake_assess(criteria, top_k, stores=None, **_):
+        seen["stores"] = stores
+        return {"assessment_results": []}
+
+    monkeypatch.setattr(main, "assess_document", fake_assess)
+    a = upload(client, ALICE, "a.pdf").json()["document_id"]
+    upload(client, ALICE, "b.pdf")
+    body = {"criteria": [{"criterion": "c", "question": "q"}], "document_ids": [a]}
+    assert client.post("/assess", json=body, headers=headers_for(ALICE)).status_code == 200
+    assert len(seen["stores"]) == 1 and a in str(seen["stores"][0][0])
+
+
+def test_failed_upload_leaves_library_unchanged(client, monkeypatch, tmp_path):
+    upload(client, ALICE, "good.pdf")
+    monkeypatch.setattr(main, "extract_text_from_pdf", lambda path: [{"page_number": 1, "text": "  "}])
+    assert upload(client, ALICE, "empty.pdf").status_code == 400
+    assert [d["name"] for d in library(client, ALICE)] == ["good.pdf"]
+    leftovers = [p.name for p in (tmp_path / "users" / ALICE / "docs").iterdir() if p.name.endswith(".partial")]
+    assert leftovers == []
+
+
+def test_library_limit(client, monkeypatch):
+    monkeypatch.setattr(main, "MAX_DOCUMENTS", 2)
+    upload(client, ALICE, "1.pdf")
+    upload(client, ALICE, "2.pdf")
+    response = upload(client, ALICE, "3.pdf")
+    assert response.status_code == 409
+    assert "Delete one" in response.json()["detail"]["message"]
+
+
+def test_old_single_index_becomes_a_library_document(client, tmp_path):
+    # Layout used before libraries: users/<id>/index.faiss + metadata.pkl.
+    from vector_store import create_faiss_index, save_vector_store
+
+    index, metadata = create_faiss_index(
+        [{"chunk_id": "c", "document": "old.pdf", "page_number": 2, "chunk_index": 0,
+          "text": "t", "embedding": [1.0, 2.0, 3.0]}]
+    )
+    user_dir = tmp_path / "users" / ALICE
+    user_dir.mkdir(parents=True)
+    save_vector_store(index, metadata, str(user_dir / "index.faiss"), str(user_dir / "metadata.pkl"))
+
+    docs = library(client, ALICE)
+    assert [(d["name"], d["pages"], d["chunks"]) for d in docs] == [("old.pdf", 1, 1)]
+    assert not (user_dir / "index.faiss").exists()
+    assert ask(client, ALICE).json() == {"answer": "old.pdf"}
+    upload(client, ALICE, "new.pdf")
+    assert [d["name"] for d in library(client, ALICE)] == ["old.pdf", "new.pdf"]
 
 
 def test_user_without_upload_gets_clear_404(client):
     upload(client, ALICE, "alice.pdf")
+    assert library(client, BOB) == []
     for path, body in [
         ("/ask", {"question": "q"}),
         ("/assess", {"criteria": [{"criterion": "c", "question": "q"}]}),
@@ -118,3 +215,26 @@ def test_auth_off_uses_shared_store(monkeypatch):
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     assert user_store.store_paths(None) == (main.INDEX_PATH, main.METADATA_PATH)
     assert main.INDEX_PATH == user_store.BASE_DIR / "vector_store" / "index.faiss"
+
+
+def test_combined_search_ranks_chunks_across_documents(tmp_path):
+    """Real FAISS: two documents' indexes are joined, and the closest chunk wins."""
+    import rag_pipeline
+    from vector_store import create_faiss_index, save_vector_store
+
+    stores = []
+    for name, vector in [("a.pdf", [0.0, 0.0, 1.0]), ("b.pdf", [1.0, 0.0, 0.0])]:
+        index, metadata = create_faiss_index(
+            [{"chunk_id": name, "document": name, "page_number": 4, "chunk_index": 0,
+              "text": name, "embedding": vector}]
+        )
+        paths = (tmp_path / f"{name}.faiss", tmp_path / f"{name}.pkl")
+        save_vector_store(index, metadata, str(paths[0]), str(paths[1]))
+        stores.append(paths)
+
+    index, metadata = rag_pipeline._combine_stores(stores)
+    assert index.ntotal == 2
+    assert [m["document"] for m in metadata] == ["a.pdf", "b.pdf"]
+    import numpy as np
+    _, ids = index.search(np.array([[0.9, 0.0, 0.1]], dtype=np.float32), 1)
+    assert metadata[ids[0][0]]["document"] == "b.pdf"
