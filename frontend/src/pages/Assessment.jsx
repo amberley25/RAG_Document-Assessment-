@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import SourceCard from "../components/SourceCard";
+import CitedAnswer from "../components/CitedAnswer";
+import { citationNumber } from "../lib/citations";
 import { apiUrl } from "../config/api";
 import { getAuthHeaders } from "../lib/supabase";
 import "./Documents.css";
@@ -41,6 +43,14 @@ function Assessment() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [result, setResult] = useState(null);
+  // Per result (by position): which citation was clicked, and whether its evidence list is open.
+  const [activeCitations, setActiveCitations] = useState({});
+  const [openEvidence, setOpenEvidence] = useState({});
+
+  const showCitation = (resultIndex, citation) => {
+    setActiveCitations((current) => ({ ...current, [resultIndex]: citation }));
+    setOpenEvidence((current) => ({ ...current, [resultIndex]: true }));
+  };
 
   const filledRows = rows.filter((row) => row.criterion.trim() && row.question.trim());
   const hasIncompleteRow = rows.some((row) => Boolean(row.criterion.trim()) !== Boolean(row.question.trim()));
@@ -77,6 +87,8 @@ function Assessment() {
     setLoading(true);
     setErrorMessage("");
     setResult(null);
+    setActiveCitations({});
+    setOpenEvidence({});
 
     try {
       const response = await fetch(apiUrl("/assess"), {
@@ -234,6 +246,7 @@ function Assessment() {
               {results.map((item, index) => {
                 const statusKey = String(item?.status || "ERROR").toLowerCase();
                 const sources = Array.isArray(item?.sources) ? item.sources : [];
+                const active = activeCitations[index];
 
                 return (
                   <li key={`${item?.criterion}-${index}`} className="assessment-result">
@@ -245,19 +258,41 @@ function Assessment() {
                     </div>
                     <p className="assessment-result__question">{item?.question}</p>
 
-                    {item?.answer && <p className="answer-card__text">{item.answer}</p>}
+                    {item?.answer && (
+                      <CitedAnswer
+                        answer={item.answer}
+                        sources={sources}
+                        onCite={(citation) => showCitation(index, citation)}
+                        activeNumber={active?.number}
+                      />
+                    )}
                     {item?.error && <p className="assessment-result__error">{item.error}</p>}
 
                     {sources.length > 0 && (
-                      <details className="assessment-result__sources">
+                      <details
+                        className="assessment-result__sources"
+                        open={Boolean(openEvidence[index])}
+                        onToggle={(event) => {
+                          const isOpen = event.currentTarget.open;
+                          setOpenEvidence((current) =>
+                            current[index] === isOpen ? current : { ...current, [index]: isOpen },
+                          );
+                        }}
+                      >
                         <summary>Evidence ({sources.length})</summary>
                         <ul className="sources-list">
-                          {sources.map((source, sourceIndex) => (
-                            <SourceCard
-                              key={`${source?.document_name}-${source?.page_number}-${sourceIndex}`}
-                              source={source}
-                            />
-                          ))}
+                          {sources.map((source, sourceIndex) => {
+                            const number = citationNumber(source, sourceIndex);
+                            return (
+                              <SourceCard
+                                key={`${source?.chunk_id || source?.page_number}-${sourceIndex}`}
+                                source={source}
+                                number={number}
+                                active={active?.number === number}
+                                sentence={active?.number === number ? active.sentence : ""}
+                              />
+                            );
+                          })}
                         </ul>
                       </details>
                     )}

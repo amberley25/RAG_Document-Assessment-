@@ -9,6 +9,7 @@ import DocumentStatus from "../components/DocumentStatus";
 import { apiUrl } from "../config/api";
 import { errorMessageFrom, getAuthHeaders } from "../lib/supabase";
 import { askQuestionStreaming } from "../lib/askStream";
+import { citationNumber } from "../lib/citations";
 import "./Documents.css";
 
 function Documents() {
@@ -17,6 +18,8 @@ function Documents() {
   const [answer, setAnswer] = useState("");
   const [response, setResponse] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+  // The citation the user clicked: { number, sentence }, or null.
+  const [activeCitation, setActiveCitation] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileError, setFileError] = useState("");
   const [uploadStatus, setUploadStatus] = useState("idle");
@@ -107,6 +110,7 @@ function Documents() {
     setErrorMessage("");
     setAnswer("");
     setResponse(null);
+    setActiveCitation(null);
 
     try {
       // The answer appears as Gemini writes it; sources come once it is finished.
@@ -193,7 +197,12 @@ function Documents() {
         {answer && (
           <div className="answer-section">
             <h3>Answer</h3>
-            <AnswerCard data={response} answer={answer} />
+            <AnswerCard
+              data={response}
+              answer={answer}
+              onCite={setActiveCitation}
+              activeNumber={activeCitation?.number}
+            />
             {loading && <p className="answer-section__streaming">Still writing…</p>}
           </div>
         )}
@@ -220,9 +229,18 @@ function Documents() {
             <div className="sources-section">
               <h3>Source Evidence</h3>
               <ul className="sources-list">
-                {response.sources?.map((source, index) => (
-                  <SourceCard key={`${source.document_name}-${source.page_number}-${index}`} source={source} />
-                ))}
+                {response.sources?.map((source, index) => {
+                  const number = citationNumber(source, index);
+                  return (
+                    <SourceCard
+                      key={`${source.chunk_id || source.page_number}-${index}`}
+                      source={source}
+                      number={number}
+                      active={activeCitation?.number === number}
+                      sentence={activeCitation?.number === number ? activeCitation.sentence : ""}
+                    />
+                  );
+                })}
               </ul>
             </div>
           </>

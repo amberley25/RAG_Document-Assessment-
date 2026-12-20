@@ -57,6 +57,7 @@ def test_stream_sends_pieces_then_done(client, gemini):
     assert done["answer"] == "The answer is forty-two."
     assert done["question"] == "q"
     assert done["sources"][0]["page_number"] == 3
+    assert done["sources"][0]["citation"] == 1
     assert done["retrieved_chunks"][0]["chunk_id"] == "c1"
 
 

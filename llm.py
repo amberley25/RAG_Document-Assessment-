@@ -141,7 +141,9 @@ def _build_prompt(question: str, relevant_results: List[Dict[str, Any]]) -> str:
         "Do not invent information.\n"
         "If the answer cannot be found in the provided context, clearly say:\n"
         "'I could not find the answer in the uploaded document.'\n"
-        "Keep the answer concise and clear.\n\n"
+        "Keep the answer concise and clear.\n"
+        "After each sentence that uses the context, cite the SOURCE number(s) it came from "
+        "in square brackets, for example [1] or [1][3]. Only cite SOURCE numbers listed below.\n\n"
         "DOCUMENT CONTEXT:\n"
         f"{context}\n\n"
         "QUESTION:\n"
@@ -175,7 +177,9 @@ def _answer_payload(
 
     deduped_sources = []
     seen_sources = set()
-    for result in relevant_results:
+    # "citation" is the SOURCE number the prompt gave this chunk, so the [n]
+    # markers in the answer can be matched to the passage they cite.
+    for citation, result in enumerate(relevant_results, start=1):
         source_key = (
             result.get("chunk_id"),
             result.get("document"),
@@ -187,6 +191,7 @@ def _answer_payload(
         seen_sources.add(source_key)
         deduped_sources.append(
             {
+                "citation": citation,
                 "chunk_id": result.get("chunk_id"),
                 "document": result.get("document"),
                 "page_number": int(result.get("page_number")),

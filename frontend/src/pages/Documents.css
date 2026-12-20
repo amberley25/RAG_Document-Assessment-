@@ -279,3 +279,65 @@
   font-size: 0.85rem;
   opacity: 0.7;
 }
+
+/* Clickable citations: page chips in answers, and the passage they open */
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0.15rem;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+.citation-chip:hover,
+.citation-chip:focus-visible,
+.citation-chip--active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.citation-chip--pending {
+  cursor: default;
+  border-color: transparent;
+  background: transparent;
+  color: #98a2b3;
+}
+
+.citation-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.85rem;
+}
+
+.citation-row__label {
+  font-size: 0.78rem;
+  color: #667085;
+}
+
+.citation-row .citation-chip {
+  margin: 0;
+}
+
+.source-card--active {
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+}
+
+.source-card__text mark {
+  background: #fef08a;
+  color: inherit;
+  border-radius: 0.2rem;
+  padding: 0 0.1rem;
+}
