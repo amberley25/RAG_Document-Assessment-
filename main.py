@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import threading
@@ -8,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from auth import auth_enabled, get_current_user
@@ -15,7 +17,7 @@ from document_assessor import assess_document
 from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
 from pdf_processor import extract_text_from_pdf
-from rag_pipeline import run_rag_pipeline
+from rag_pipeline import run_rag_pipeline, stream_rag_pipeline
 from user_store import has_store, store_paths
 from vector_store import create_faiss_index, save_vector_store
 
@@ -332,6 +334,7 @@ def root() -> dict:
         "endpoints": {
             "health": "/health",
             "ask": "/ask",
+            "ask_stream": "/ask/stream",
             "assess": "/assess",
             "upload": "/upload",
             "me": "/me",
@@ -516,6 +519,47 @@ def ask_question(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"RAG pipeline failed: {str(exc)}",
         ) from exc
+
+
+@app.post("/ask/stream")
+def ask_question_stream(
+    payload: AskRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> StreamingResponse:
+    """Like /ask, but sends the answer as it is written.
+
+    The body is newline-delimited JSON, one event per line:
+      {"type": "token", "text": "..."}   a piece of the answer
+      {"type": "done", "question", "answer", "sources", "retrieved_chunks"}
+      {"type": "error", "message": "..."}   if something fails mid-way
+    Sign-in and the "no document yet" check happen before streaming starts, so
+    those still come back as normal 401/404 responses.
+    """
+    index_path, metadata_path = _require_user_store(user)
+
+    def events():
+        try:
+            for event in stream_rag_pipeline(
+                question=payload.question,
+                top_k=payload.top_k,
+                index_path=index_path,
+                metadata_path=metadata_path,
+            ):
+                yield json.dumps(event) + "\n"
+        except FileNotFoundError as exc:
+            yield json.dumps({"type": "error", "message": f"Vector store is unavailable: {exc}"}) + "\n"
+        except ValueError as exc:
+            yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+        except Exception as exc:
+            yield json.dumps({"type": "error", "message": f"RAG pipeline failed: {exc}"}) + "\n"
+
+    # A plain (sync) generator runs in a worker thread, so the blocking Gemini
+    # stream does not hold up other requests.
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/assess")
