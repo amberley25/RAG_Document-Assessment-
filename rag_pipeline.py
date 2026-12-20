@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from llm import generate_grounded_answer
 from retriever import retrieve_relevant_chunks
@@ -12,31 +12,46 @@ INDEX_PATH = BASE_DIR / "vector_store" / "index.faiss"
 METADATA_PATH = BASE_DIR / "vector_store" / "metadata.pkl"
 
 
-def _load_rag_store() -> tuple[Any, List[Dict[str, Any]]]:
-    """Load the FAISS index and metadata for the document corpus."""
+def _load_rag_store(
+    index_path: Optional[Path] = None,
+    metadata_path: Optional[Path] = None,
+) -> tuple[Any, List[Dict[str, Any]]]:
+    """Load the FAISS index and metadata for the document corpus.
+
+    Defaults to the shared vector_store/ files; the API passes a user's own paths.
+    """
+    index_path = Path(index_path) if index_path else INDEX_PATH
+    metadata_path = Path(metadata_path) if metadata_path else METADATA_PATH
     print("\n" + "=" * 70)
     print("LOADING RAG VECTOR STORE")
     print("=" * 70)
     try:
-        index, metadata = load_vector_store(str(INDEX_PATH), str(METADATA_PATH))
-        print(f"[OK] Loaded FAISS index from: {INDEX_PATH}")
-        print(f"[OK] Loaded metadata from: {METADATA_PATH}")
+        index, metadata = load_vector_store(str(index_path), str(metadata_path))
+        print(f"[OK] Loaded FAISS index from: {index_path}")
+        print(f"[OK] Loaded metadata from: {metadata_path}")
         return index, metadata
     except FileNotFoundError as exc:
         raise FileNotFoundError(
             f"Vector store files were not found. Run the embedding/vector store build step first. "
-            f"Expected index at {INDEX_PATH} and metadata at {METADATA_PATH}."
+            f"Expected index at {index_path} and metadata at {metadata_path}."
         ) from exc
     except Exception as exc:
         raise RuntimeError(f"Failed to load the vector store: {exc}") from exc
 
 
-def run_rag_pipeline(question: str, top_k: int = 5) -> Dict[str, Any]:
+def run_rag_pipeline(
+    question: str,
+    top_k: int = 5,
+    index_path: Optional[Path] = None,
+    metadata_path: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Run the end-to-end retrieval and grounded generation workflow.
 
     Args:
         question (str): User question to answer from the document corpus.
         top_k (int): Number of relevant chunks to retrieve.
+        index_path / metadata_path: Which vector store to search. Defaults to
+            the shared vector_store/ files.
 
     Returns:
         Dict[str, Any]: Structured response containing the original question,
@@ -58,7 +73,7 @@ def run_rag_pipeline(question: str, top_k: int = 5) -> Dict[str, Any]:
 
     try:
         print("\n[STEP 1/4] Loading vector store...")
-        index, metadata = _load_rag_store()
+        index, metadata = _load_rag_store(index_path, metadata_path)
 
         print("\n[STEP 2/4] Performing semantic retrieval...")
         retrieval_results = retrieve_relevant_chunks(

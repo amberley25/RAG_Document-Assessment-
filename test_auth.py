@@ -22,7 +22,7 @@ SECRET = "test-legacy-secret-that-is-long-enough-32b"
 
 def make_token(key=SECRET, algorithm="HS256", **overrides):
     claims = {
-        "sub": "user-123",
+        "sub": "11111111-1111-4111-8111-111111111111",
         "email": "amber@example.com",
         "aud": "authenticated",
         "iss": ISSUER,
@@ -35,7 +35,9 @@ def make_token(key=SECRET, algorithm="HS256", **overrides):
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(main, "run_rag_pipeline", lambda question, top_k: {"answer": "stub"})
+    monkeypatch.setattr(main, "run_rag_pipeline", lambda question, top_k, **paths: {"answer": "stub"})
+    # These tests are about sign-in only; per-user storage is covered in test_user_store.py.
+    monkeypatch.setattr(main, "has_store", lambda user: True)
     return TestClient(main.app)
 
 
@@ -66,7 +68,7 @@ def test_valid_token_allowed(client, legacy_auth):
     headers = {"Authorization": f"Bearer {make_token()}"}
     assert client.post("/ask", json={"question": "hi"}, headers=headers).json() == {"answer": "stub"}
     me = client.get("/me", headers=headers).json()
-    assert me["user"] == {"id": "user-123", "email": "amber@example.com", "name": "Test User"}
+    assert me["user"] == {"id": "11111111-1111-4111-8111-111111111111", "email": "amber@example.com", "name": "Test User"}
 
 
 @pytest.mark.parametrize(
@@ -116,11 +118,11 @@ def test_legacy_token_checked_with_supabase_when_no_secret(client, monkeypatch):
     auth._remote_cache.clear()
 
     ok = mock.Mock(status_code=200)
-    ok.json.return_value = {"id": "user-9", "email": "x@example.com", "user_metadata": {"full_name": "X"}}
+    ok.json.return_value = {"id": "22222222-2222-4222-8222-222222222222", "email": "x@example.com", "user_metadata": {"full_name": "X"}}
     token = make_token(key="whatever-secret-supabase-holds-32bytes")
     with mock.patch.object(auth.requests, "get", return_value=ok) as get:
         headers = {"Authorization": f"Bearer {token}"}
-        assert client.get("/me", headers=headers).json()["user"]["id"] == "user-9"
+        assert client.get("/me", headers=headers).json()["user"]["id"] == "22222222-2222-4222-8222-222222222222"
         assert client.post("/ask", json={"question": "hi"}, headers=headers).status_code == 200
         assert get.call_count == 1  # second call served from the cache
         assert get.call_args.args[0] == f"{ISSUER}/user"

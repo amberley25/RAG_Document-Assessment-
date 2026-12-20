@@ -1,6 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from rag_pipeline import run_rag_pipeline
 
@@ -70,8 +71,17 @@ def _classify_answer(answer: str, retrieved_chunks: List[Dict[str, Any]], source
     return "NOT_FOUND"
 
 
-def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str, Any]:
-    """Assess a document against a list of criteria using the RAG pipeline."""
+def assess_document(
+    criteria: List[Dict[str, str]],
+    top_k: int = 5,
+    index_path: Optional[Path] = None,
+    metadata_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Assess a document against a list of criteria using the RAG pipeline.
+
+    index_path / metadata_path choose which vector store to search (defaults to
+    the shared vector_store/ files).
+    """
     print("\n" + "=" * 90)
     print("DOCUMENT ASSESSMENT")
     print("=" * 90)
@@ -112,7 +122,12 @@ def assess_document(criteria: List[Dict[str, str]], top_k: int = 5) -> Dict[str,
 
         try:
             print(f"[ASSESSMENT {index}/{total}] Calling run_rag_pipeline(...)")
-            pipeline_result = run_rag_pipeline(question=question, top_k=top_k)
+            pipeline_result = run_rag_pipeline(
+                question=question,
+                top_k=top_k,
+                index_path=index_path,
+                metadata_path=metadata_path,
+            )
 
             answer = pipeline_result.get("answer", "")
             sources = pipeline_result.get("sources", []) or []

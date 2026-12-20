@@ -16,6 +16,7 @@ from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
 from pdf_processor import extract_text_from_pdf
 from rag_pipeline import run_rag_pipeline
+from user_store import has_store, store_paths
 from vector_store import create_faiss_index, save_vector_store
 
 
@@ -49,8 +50,9 @@ app.add_middleware(
 
 
 BASE_DIR = Path(__file__).resolve().parent
-INDEX_PATH = BASE_DIR / "vector_store" / "index.faiss"
-METADATA_PATH = BASE_DIR / "vector_store" / "metadata.pkl"
+# Shared store used when sign-in is off. Signed-in users get their own folder
+# (see user_store.py).
+INDEX_PATH, METADATA_PATH = store_paths(None)
 
 # Largest PDF accepted by /upload, in megabytes. Configurable via MAX_UPLOAD_MB.
 MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
@@ -80,12 +82,20 @@ def _safe_process_upload_result(
     }
 
 
-def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = None) -> Dict[str, Any]:
+def _process_uploaded_pdf_file(
+    pdf_path: str,
+    document_name: Optional[str] = None,
+    index_path: Optional[Path] = None,
+    metadata_path: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Process a saved PDF using the existing extraction, chunking, embedding, and FAISS pipeline.
 
     The active vector store is only replaced after extraction, chunking, embedding, and index
     creation all succeed. This keeps the current index usable if a new upload fails.
+    index_path / metadata_path choose whose store is replaced (default: the shared one).
     """
+    index_path = Path(index_path) if index_path else INDEX_PATH
+    metadata_path = Path(metadata_path) if metadata_path else METADATA_PATH
     if not pdf_path:
         return _safe_process_upload_result(
             success=False,
@@ -206,7 +216,7 @@ def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = Non
             message=f"Vector store creation failed: {str(exc)}",
         )
 
-    target_dir = INDEX_PATH.parent
+    target_dir = index_path.parent
     target_dir.mkdir(parents=True, exist_ok=True)
 
     temp_index_path = None
@@ -231,8 +241,8 @@ def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = Non
         save_vector_store(index, metadata, temp_index_path, temp_metadata_path)
 
         with _VECTOR_STORE_WRITE_LOCK:
-            os.replace(temp_index_path, str(INDEX_PATH))
-            os.replace(temp_metadata_path, str(METADATA_PATH))
+            os.replace(temp_index_path, str(index_path))
+            os.replace(temp_metadata_path, str(metadata_path))
 
         return _safe_process_upload_result(
             success=True,
@@ -256,6 +266,32 @@ def _process_uploaded_pdf_file(pdf_path: str, document_name: Optional[str] = Non
             status="error",
             message=f"Vector store save failed: {str(exc)}",
         )
+
+
+def _user_store_paths(user: Optional[Dict[str, Any]]):
+    """Return the user's (index_path, metadata_path); 401 if the token has no usable user id."""
+    try:
+        return store_paths(user)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid sign-in token. Please sign in again.",
+        ) from exc
+
+
+def _require_user_store(user: Optional[Dict[str, Any]]):
+    """Return the user's store paths, or a clear 404 if they have not uploaded a PDF yet.
+
+    When sign-in is off, the shared store is used and missing files are reported
+    by the pipeline as before.
+    """
+    paths = _user_store_paths(user)
+    if user and not has_store(user):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You have not uploaded a document yet. Upload a PDF on the Documents page first.",
+        )
+    return paths
 
 
 class AskRequest(BaseModel):
@@ -349,6 +385,9 @@ async def upload_document(
             },
         )
 
+    # Each signed-in user's upload replaces only their own index.
+    index_path, metadata_path = _user_store_paths(user)
+
     temp_dir = Path(tempfile.gettempdir()) / "rag_document_uploads"
     temp_dir.mkdir(parents=True, exist_ok=True)
 
@@ -385,7 +424,11 @@ async def upload_document(
         # Extraction, embedding and indexing are blocking work. Run them in a
         # worker thread so /health and other requests keep responding.
         result = await run_in_threadpool(
-            _process_uploaded_pdf_file, str(saved_path), document_name=safe_name
+            _process_uploaded_pdf_file,
+            str(saved_path),
+            document_name=safe_name,
+            index_path=index_path,
+            metadata_path=metadata_path,
         )
 
         if not result.get("success"):
@@ -449,8 +492,14 @@ def ask_question(
     user: Optional[Dict[str, Any]] = Depends(get_current_user),
 ) -> dict:
     """Ask a grounded question through the existing RAG pipeline."""
+    index_path, metadata_path = _require_user_store(user)
     try:
-        result = run_rag_pipeline(question=payload.question, top_k=payload.top_k)
+        result = run_rag_pipeline(
+            question=payload.question,
+            top_k=payload.top_k,
+            index_path=index_path,
+            metadata_path=metadata_path,
+        )
         return result
     except ValueError as exc:
         raise HTTPException(
@@ -475,12 +524,18 @@ def assess_criteria(
     user: Optional[Dict[str, Any]] = Depends(get_current_user),
 ) -> dict:
     """Assess a document against multiple criteria using the existing assessment module."""
+    index_path, metadata_path = _require_user_store(user)
     try:
         criteria_payload = [
             {"criterion": item.criterion, "question": item.question}
             for item in payload.criteria
         ]
-        result = assess_document(criteria=criteria_payload, top_k=payload.top_k)
+        result = assess_document(
+            criteria=criteria_payload,
+            top_k=payload.top_k,
+            index_path=index_path,
+            metadata_path=metadata_path,
+        )
         return result
     except ValueError as exc:
         raise HTTPException(
