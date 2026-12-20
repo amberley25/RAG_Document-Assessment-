@@ -1,8 +1,8 @@
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
-from llm import generate_grounded_answer
+from llm import generate_grounded_answer, stream_grounded_answer
 from retriever import retrieve_relevant_chunks
 from vector_store import load_vector_store
 
@@ -123,4 +123,50 @@ def run_rag_pipeline(
         raise RuntimeError(f"RAG pipeline failed: {exc}") from exc
 
 
-__all__ = ["run_rag_pipeline"]
+def stream_rag_pipeline(
+    question: str,
+    top_k: int = 5,
+    index_path: Optional[Path] = None,
+    metadata_path: Optional[Path] = None,
+) -> Iterator[Dict[str, Any]]:
+    """Streaming version of run_rag_pipeline.
+
+    Loads the store and retrieves chunks exactly like run_rag_pipeline, then
+    yields {"type": "token", "text": ...} events as Gemini writes the answer,
+    and finally one {"type": "done", ...} event whose other fields match the
+    /ask response (question, answer, sources, retrieved_chunks).
+    """
+    if question is None or not str(question).strip():
+        raise ValueError("Question cannot be empty.")
+    if top_k <= 0:
+        raise ValueError("top_k must be greater than 0.")
+
+    normalized_question = str(question).strip()
+    print(f"[INFO] Streaming question: {normalized_question} (top_k={top_k})")
+
+    index, metadata = _load_rag_store(index_path, metadata_path)
+    retrieval_results = retrieve_relevant_chunks(
+        query=normalized_question,
+        index=index,
+        metadata=metadata,
+        top_k=top_k,
+    )
+    print(f"[INFO] Retrieved {len(retrieval_results)} chunk(s); streaming answer...")
+
+    for event in stream_grounded_answer(
+        question=normalized_question,
+        retrieval_results=retrieval_results,
+    ):
+        if event.get("type") == "done":
+            yield {
+                "type": "done",
+                "question": normalized_question,
+                "answer": event.get("answer", ""),
+                "sources": event.get("sources", []),
+                "retrieved_chunks": retrieval_results,
+            }
+        else:
+            yield event
+
+
+__all__ = ["run_rag_pipeline", "stream_rag_pipeline"]

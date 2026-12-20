@@ -1,6 +1,6 @@
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from dotenv import load_dotenv
 from google.genai import types
@@ -92,34 +92,17 @@ def _extract_text_from_response(response: Any) -> str:
     return ""
 
 
-def generate_grounded_answer(
-    question: str,
+def _select_relevant_results(
     retrieval_results: List[Dict[str, Any]],
     relevance_threshold: Optional[float] = None,
-) -> Dict[str, Any]:
-    """Generate a grounded answer using only the retrieved document context.
-
-    Returns a dict with:
-      - answer: grounded answer text or a no-answer response
-      - sources: deduplicated metadata-only source list
-      - retrieval_results: original retrieval results for debugging
-    """
-    if not question or not question.strip():
-        raise ValueError("Question cannot be empty")
-
+) -> List[Dict[str, Any]]:
+    """Pick the chunks to send to Gemini: those within the relevance threshold,
+    or the closest chunks when none are (see the fallback note below)."""
     threshold = _resolve_relevance_threshold(relevance_threshold)
-
-    if not retrieval_results:
-        return {
-            "answer": NO_ANSWER_RESPONSE,
-            "sources": [],
-            "retrieval_results": retrieval_results,
-        }
-
     relevant_results = []
     seen_chunk_ids = set()
 
-    for result in retrieval_results:
+    for result in retrieval_results or []:
         chunk_id = result.get("chunk_id")
         if not chunk_id:
             continue
@@ -135,25 +118,23 @@ def generate_grounded_answer(
         # answering "not found" without asking the model, pass the closest chunks
         # anyway; the prompt still tells Gemini to say "not found" when they do
         # not contain the answer.
-        for result in retrieval_results:
+        for result in retrieval_results or []:
             chunk_id = result.get("chunk_id")
             if chunk_id and chunk_id not in seen_chunk_ids:
                 relevant_results.append(result)
                 seen_chunk_ids.add(chunk_id)
-        print(
-            f"[INFO] No chunk within relevance threshold {threshold}; "
-            f"sending the {len(relevant_results)} closest chunk(s) to Gemini."
-        )
+        if relevant_results:
+            print(
+                f"[INFO] No chunk within relevance threshold {threshold}; "
+                f"sending the {len(relevant_results)} closest chunk(s) to Gemini."
+            )
 
-    if not relevant_results:
-        return {
-            "answer": NO_ANSWER_RESPONSE,
-            "sources": [],
-            "retrieval_results": retrieval_results,
-        }
+    return relevant_results
 
+
+def _build_prompt(question: str, relevant_results: List[Dict[str, Any]]) -> str:
     context = build_context_from_chunks(relevant_results)
-    prompt = (
+    return (
         "You are a document question-answering assistant.\n\n"
         "Answer the user's question using ONLY the provided document context.\n"
         "Do not use outside knowledge.\n"
@@ -167,30 +148,24 @@ def generate_grounded_answer(
         f"{question.strip()}"
     )
 
-    try:
-        client = get_gemini_client()
-        config = None
-        if GEMINI_THINKING_LEVEL:
-            config = types.GenerateContentConfig(
-                thinking_config=types.ThinkingConfig(thinking_level=GEMINI_THINKING_LEVEL)
-            )
-        started = time.perf_counter()
-        response = client.models.generate_content(
-            model=DEFAULT_GENERATION_MODEL,
-            contents=prompt,
-            config=config,
-        )
-        print(
-            f"[TIMING] Gemini generation ({DEFAULT_GENERATION_MODEL}, thinking="
-            f"{GEMINI_THINKING_LEVEL or 'model default'}) took {time.perf_counter() - started:.1f}s"
-        )
-        answer = _extract_text_from_response(response)
-    except Exception as exc:
-        raise ValueError(f"Gemini answer generation failed: {exc}") from exc
 
-    if not answer:
-        raise ValueError("Gemini returned an empty answer")
+def _generation_config():
+    if not GEMINI_THINKING_LEVEL:
+        return None
+    return types.GenerateContentConfig(
+        thinking_config=types.ThinkingConfig(thinking_level=GEMINI_THINKING_LEVEL)
+    )
 
+
+def _answer_payload(
+    answer: str,
+    relevant_results: List[Dict[str, Any]],
+    retrieval_results: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Build the final {answer, sources, retrieval_results} dict.
+
+    Sources are left out when the model said it could not find the answer.
+    """
     if NO_ANSWER_RESPONSE.lower().rstrip(".") in answer.lower():
         return {
             "answer": answer,
@@ -224,3 +199,120 @@ def generate_grounded_answer(
         "sources": deduped_sources,
         "retrieval_results": retrieval_results,
     }
+
+
+def generate_grounded_answer(
+    question: str,
+    retrieval_results: List[Dict[str, Any]],
+    relevance_threshold: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Generate a grounded answer using only the retrieved document context.
+
+    Returns a dict with:
+      - answer: grounded answer text or a no-answer response
+      - sources: deduplicated metadata-only source list
+      - retrieval_results: original retrieval results for debugging
+    """
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty")
+
+    relevant_results = _select_relevant_results(retrieval_results, relevance_threshold)
+    if not relevant_results:
+        return {
+            "answer": NO_ANSWER_RESPONSE,
+            "sources": [],
+            "retrieval_results": retrieval_results,
+        }
+
+    prompt = _build_prompt(question, relevant_results)
+
+    try:
+        client = get_gemini_client()
+        started = time.perf_counter()
+        response = client.models.generate_content(
+            model=DEFAULT_GENERATION_MODEL,
+            contents=prompt,
+            config=_generation_config(),
+        )
+        print(
+            f"[TIMING] Gemini generation ({DEFAULT_GENERATION_MODEL}, thinking="
+            f"{GEMINI_THINKING_LEVEL or 'model default'}) took {time.perf_counter() - started:.1f}s"
+        )
+        answer = _extract_text_from_response(response)
+    except Exception as exc:
+        raise ValueError(f"Gemini answer generation failed: {exc}") from exc
+
+    if not answer:
+        raise ValueError("Gemini returned an empty answer")
+
+    return _answer_payload(answer, relevant_results, retrieval_results)
+
+
+def stream_grounded_answer(
+    question: str,
+    retrieval_results: List[Dict[str, Any]],
+    relevance_threshold: Optional[float] = None,
+) -> Iterator[Dict[str, Any]]:
+    """Same answer as generate_grounded_answer, but yielded piece by piece.
+
+    Yields {"type": "token", "text": ...} for each piece of text Gemini sends,
+    then one {"type": "done", "answer", "sources", "retrieval_results"} with the
+    same fields generate_grounded_answer returns.
+    """
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty")
+
+    relevant_results = _select_relevant_results(retrieval_results, relevance_threshold)
+    if not relevant_results:
+        yield {"type": "token", "text": NO_ANSWER_RESPONSE}
+        yield {"type": "done", "answer": NO_ANSWER_RESPONSE, "sources": [], "retrieval_results": retrieval_results}
+        return
+
+    prompt = _build_prompt(question, relevant_results)
+    pieces: List[str] = []
+    try:
+        client = get_gemini_client()
+        started = time.perf_counter()
+        first_token_at = None
+        for chunk in client.models.generate_content_stream(
+            model=DEFAULT_GENERATION_MODEL,
+            contents=prompt,
+            config=_generation_config(),
+        ):
+            text = _extract_chunk_text(chunk)
+            if not text:
+                continue
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
+            pieces.append(text)
+            yield {"type": "token", "text": text}
+        print(
+            f"[TIMING] Gemini streaming ({DEFAULT_GENERATION_MODEL}, thinking="
+            f"{GEMINI_THINKING_LEVEL or 'model default'}): first text after "
+            f"{(first_token_at or time.perf_counter()) - started:.1f}s, "
+            f"done after {time.perf_counter() - started:.1f}s"
+        )
+    except Exception as exc:
+        raise ValueError(f"Gemini answer generation failed: {exc}") from exc
+
+    answer = "".join(pieces).strip()
+    if not answer:
+        raise ValueError("Gemini returned an empty answer")
+
+    yield {"type": "done", **_answer_payload(answer, relevant_results, retrieval_results)}
+
+
+def _extract_chunk_text(chunk: Any) -> str:
+    """Text of one streamed chunk, without stripping (spaces between pieces matter)."""
+    parts = []
+    for candidate in getattr(chunk, "candidates", None) or []:
+        content = getattr(candidate, "content", None)
+        for part in getattr(content, "parts", None) or []:
+            # Skip the model's thinking, if it is ever included.
+            if getattr(part, "thought", False):
+                continue
+            if getattr(part, "text", None):
+                parts.append(part.text)
+        if parts:
+            return "".join(parts)
+    return ""
