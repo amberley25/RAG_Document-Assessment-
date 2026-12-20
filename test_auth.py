@@ -106,3 +106,27 @@ def test_asymmetric_signing_keys(client, monkeypatch):
         forged = make_token(key=other_key, algorithm="ES256")
         response = client.post("/ask", json={"question": "hi"}, headers={"Authorization": f"Bearer {forged}"})
         assert response.status_code == 401
+
+
+def test_legacy_token_checked_with_supabase_when_no_secret(client, monkeypatch):
+    """HS256 projects without SUPABASE_JWT_SECRET: the backend asks Supabase /auth/v1/user."""
+    monkeypatch.setenv("SUPABASE_URL", SUPABASE_URL)
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)
+    auth._remote_cache.clear()
+
+    ok = mock.Mock(status_code=200)
+    ok.json.return_value = {"id": "user-9", "email": "x@example.com", "user_metadata": {"full_name": "X"}}
+    token = make_token(key="whatever-secret-supabase-holds-32bytes")
+    with mock.patch.object(auth.requests, "get", return_value=ok) as get:
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/me", headers=headers).json()["user"]["id"] == "user-9"
+        assert client.post("/ask", json={"question": "hi"}, headers=headers).status_code == 200
+        assert get.call_count == 1  # second call served from the cache
+        assert get.call_args.args[0] == f"{ISSUER}/user"
+        assert get.call_args.kwargs["headers"]["apikey"] == "sb_publishable_test"
+
+    auth._remote_cache.clear()
+    with mock.patch.object(auth.requests, "get", return_value=mock.Mock(status_code=401)):
+        response = client.get("/me", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 401
