@@ -69,6 +69,34 @@
   box-shadow: inset 0 0 0 1px rgba(29, 78, 216, 0.12);
 }
 
+.navbar__link--primary {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.navbar__link--primary:hover,
+.navbar__link--primary:focus-visible {
+  background: #1e40af;
+  color: #ffffff;
+}
+
+.navbar__user {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #344054;
+  font-weight: 600;
+  padding: 0 0.4rem;
+}
+
+.navbar__signout {
+  border: none;
+  background: none;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
 @media (max-width: 640px) {
   .navbar__inner {
     flex-direction: column;

@@ -1,3 +1,28 @@
+# Document Assessment frontend
+
+## Backend URL
+
+The frontend calls the backend at `VITE_API_BASE_URL`, read at build time
+(see `src/config/api.js`). If it is unset, it uses
+`https://rag-document-assessment.onrender.com`. To change it locally, copy
+`.env.example` to `.env.local`. On Render, add `VITE_API_BASE_URL` under the
+static site's **Environment** settings and redeploy.
+
+## Deploying on Render (static site)
+
+- Root directory: `frontend`
+- Build command: `npm ci && npm run build`
+- Publish directory: `dist`
+- **Redirects/Rewrites**: add one rule so routes such as `/documents` load when
+  opened directly or refreshed:
+
+  | Source | Destination   | Action  |
+  |--------|---------------|---------|
+  | `/*`   | `/index.html` | Rewrite |
+
+  Real files (JS, CSS, images) are still served first; Render only applies the
+  rule when no file exists at the path.
+
 # React + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.

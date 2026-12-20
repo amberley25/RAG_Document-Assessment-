@@ -1,53 +1,275 @@
-// function Assessment() {
-//   return (
-//     <main className="page-container">
-//       <div className="page-header">
-//         <p className="tag">DOCUMENT VERIFICATION</p>
-//         <h1>Document Assessment</h1>
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import SourceCard from "../components/SourceCard";
+import { apiUrl } from "../config/api";
+import { getAuthHeaders } from "../lib/supabase";
+import "./Documents.css";
+import "./Assessment.css";
 
-//         <p>
-//           Evaluate whether required information and criteria are present in your
-//           document.
-//         </p>
-//       </div>
+const STATUS_LABELS = {
+  FOUND: "Found",
+  PARTIALLY_FOUND: "Partially found",
+  NOT_FOUND: "Not found",
+  ERROR: "Error",
+};
 
-//       <div className="workspace-card">
-//         <div className="assessment-placeholder">
-//           <div className="feature-icon">✓</div>
+const EXAMPLE_CRITERIA = [
+  { criterion: "Purpose", question: "What is the main purpose of this document?" },
+  { criterion: "Responsibilities", question: "What responsibilities or obligations does the document describe?" },
+  { criterion: "Dates and deadlines", question: "What dates or deadlines are mentioned in the document?" },
+];
 
-//           <h2>Assessment Criteria</h2>
+let nextId = 0;
+const newRow = (row = { criterion: "", question: "" }) => ({ ...row, id: nextId++ });
 
-//           <p>
-//             Enter or select criteria to evaluate against your uploaded
-//             document.
-//           </p>
-//         </div>
+const readErrorMessage = (data, fallback) => {
+  const detail = data?.detail;
+  if (typeof detail === "string") {
+    return detail;
+  }
+  if (detail?.message) {
+    return detail.message;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail.map((item) => item?.msg).filter(Boolean).join(" ") || fallback;
+  }
+  return data?.message || fallback;
+};
 
-//         <div className="criteria-box">
-//           <textarea
-//             placeholder="Enter assessment criteria..."
-//             rows="6"
-//           />
+function Assessment() {
+  const [rows, setRows] = useState(() => EXAMPLE_CRITERIA.map((row) => newRow(row)));
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [result, setResult] = useState(null);
 
-//           <button>Run Assessment</button>
-//         </div>
-//       </div>
-//     </main>
-//   );
-// }
+  const filledRows = rows.filter((row) => row.criterion.trim() && row.question.trim());
+  const hasIncompleteRow = rows.some((row) => Boolean(row.criterion.trim()) !== Boolean(row.question.trim()));
 
-// export default Assessment;
+  const updateRow = (id, field, value) => {
+    setRows((current) => current.map((row) => (row.id === id ? { ...row, [field]: value } : row)));
+  };
 
-function Documents() {
+  const removeRow = (id) => {
+    setRows((current) => current.filter((row) => row.id !== id));
+  };
+
+  const addRow = () => {
+    setRows((current) => [...current, newRow()]);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    if (loading) {
+      return;
+    }
+
+    if (hasIncompleteRow) {
+      setErrorMessage("Each criterion needs both a name and a question.");
+      return;
+    }
+
+    if (filledRows.length === 0) {
+      setErrorMessage("Add at least one criterion.");
+      return;
+    }
+
+    setLoading(true);
+    setErrorMessage("");
+    setResult(null);
+
+    try {
+      const response = await fetch(apiUrl("/assess"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(await getAuthHeaders()),
+        },
+        body: JSON.stringify({
+          criteria: filledRows.map((row) => ({
+            criterion: row.criterion.trim(),
+            question: row.question.trim(),
+          })),
+          top_k: 5,
+        }),
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(readErrorMessage(data, "The backend could not run the assessment."));
+      }
+
+      setResult(data);
+    } catch (error) {
+      setErrorMessage(error.message || "Unable to connect to the backend.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const results = Array.isArray(result?.assessment_results) ? result.assessment_results : [];
+
   return (
-    <div>
-      <h1>Document Assessment</h1>
+    <main className="documents-page">
+      <header className="documents-hero">
+        <span className="documents-hero__label">Document Verification</span>
+        <h1>Criteria Assessment</h1>
+        <p>
+          Check whether the document you processed contains the information you need. Each criterion is answered from
+          the document, with the evidence it was based on.
+        </p>
+      </header>
 
-      <p>
-        Upload and analyze your documents here.
-      </p>
-    </div>
+      <section className="documents-panel">
+        <div className="upload-block__waiting">
+          <p>
+            The assessment runs on the most recently processed document. <Link to="/documents">Upload a PDF on the
+            Documents page</Link> first.
+          </p>
+        </div>
+
+        <form className="assessment-form" onSubmit={handleSubmit}>
+          <h2 className="assessment-form__title">Assessment criteria</h2>
+
+          <ol className="criteria-list">
+            {rows.map((row, index) => (
+              <li key={row.id} className="criteria-row">
+                <div className="criteria-row__fields">
+                  <label className="criteria-row__label" htmlFor={`criterion-${row.id}`}>
+                    Criterion {index + 1}
+                  </label>
+                  <input
+                    id={`criterion-${row.id}`}
+                    className="criteria-row__input"
+                    type="text"
+                    value={row.criterion}
+                    onChange={(event) => updateRow(row.id, "criterion", event.target.value)}
+                    placeholder="Name, for example: Contact details"
+                    disabled={loading}
+                  />
+                  <label className="criteria-row__label" htmlFor={`question-${row.id}`}>
+                    Question
+                  </label>
+                  <textarea
+                    id={`question-${row.id}`}
+                    className="question-form__textarea criteria-row__question"
+                    value={row.question}
+                    onChange={(event) => updateRow(row.id, "question", event.target.value)}
+                    placeholder="What should the document answer for this criterion?"
+                    rows={2}
+                    disabled={loading}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button criteria-row__remove"
+                  onClick={() => removeRow(row.id)}
+                  disabled={loading || rows.length === 1}
+                  aria-label={`Remove criterion ${index + 1}`}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ol>
+
+          <div className="assessment-form__actions">
+            <button type="button" className="secondary-button" onClick={addRow} disabled={loading}>
+              Add criterion
+            </button>
+            <button type="submit" className="primary-button" disabled={loading || filledRows.length === 0}>
+              {loading ? "Assessing..." : `Run assessment (${filledRows.length})`}
+            </button>
+          </div>
+        </form>
+
+        {loading && (
+          <div className="loading-state" aria-live="polite">
+            <div className="loading-state__spinner" aria-hidden="true" />
+            <p>Checking each criterion against the document. This can take a few minutes.</p>
+          </div>
+        )}
+
+        {!loading && errorMessage && (
+          <div className="answer-section">
+            <div className="empty-state" role="alert">
+              <div className="empty-state__icon">⚠️</div>
+              <h3>Unable to run the assessment</h3>
+              <p>{errorMessage}</p>
+            </div>
+          </div>
+        )}
+
+        {!loading && result && (
+          <div className="answer-section">
+            <h3>Results</h3>
+
+            <div className="assessment-summary">
+              <div className="assessment-summary__item">
+                <strong>{result.total_criteria ?? results.length}</strong>
+                <span>Criteria</span>
+              </div>
+              <div className="assessment-summary__item status-found">
+                <strong>{result.found ?? 0}</strong>
+                <span>Found</span>
+              </div>
+              <div className="assessment-summary__item status-partially_found">
+                <strong>{result.partially_found ?? 0}</strong>
+                <span>Partially found</span>
+              </div>
+              <div className="assessment-summary__item status-not_found">
+                <strong>{result.not_found ?? 0}</strong>
+                <span>Not found</span>
+              </div>
+              {(result.errors ?? 0) > 0 && (
+                <div className="assessment-summary__item status-error">
+                  <strong>{result.errors}</strong>
+                  <span>Errors</span>
+                </div>
+              )}
+            </div>
+
+            <ul className="assessment-results">
+              {results.map((item, index) => {
+                const statusKey = String(item?.status || "ERROR").toLowerCase();
+                const sources = Array.isArray(item?.sources) ? item.sources : [];
+
+                return (
+                  <li key={`${item?.criterion}-${index}`} className="assessment-result">
+                    <div className="assessment-result__header">
+                      <h4>{item?.criterion}</h4>
+                      <span className={`status-badge status-${statusKey}`}>
+                        {STATUS_LABELS[item?.status] || item?.status || "Unknown"}
+                      </span>
+                    </div>
+                    <p className="assessment-result__question">{item?.question}</p>
+
+                    {item?.answer && <p className="answer-card__text">{item.answer}</p>}
+                    {item?.error && <p className="assessment-result__error">{item.error}</p>}
+
+                    {sources.length > 0 && (
+                      <details className="assessment-result__sources">
+                        <summary>Evidence ({sources.length})</summary>
+                        <ul className="sources-list">
+                          {sources.map((source, sourceIndex) => (
+                            <SourceCard
+                              key={`${source?.document_name}-${source?.page_number}-${sourceIndex}`}
+                              source={source}
+                            />
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </section>
+    </main>
   );
 }
 
-export default Documents;
+export default Assessment;

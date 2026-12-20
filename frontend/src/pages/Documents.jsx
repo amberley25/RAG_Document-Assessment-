@@ -6,6 +6,8 @@ import EmptyState from "../components/EmptyState";
 import LoadingState from "../components/LoadingState";
 import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
+import { apiUrl } from "../config/api";
+import { errorMessageFrom, getAuthHeaders } from "../lib/supabase";
 import "./Documents.css";
 
 function Documents() {
@@ -61,15 +63,16 @@ function Documents() {
       const formData = new FormData();
       formData.append("file", selectedFile, selectedFile.name);
 
-      const uploadResponse = await fetch("https://rag-document-assessment.onrender.com//upload", {
+      const uploadResponse = await fetch(apiUrl("/upload"), {
         method: "POST",
+        headers: await getAuthHeaders(),
         body: formData,
       });
 
       const data = await uploadResponse.json();
 
       if (!uploadResponse.ok) {
-        throw new Error(data?.detail?.message || data?.message || "Upload failed.");
+        throw new Error(errorMessageFrom(data, "Upload failed."));
       }
 
       setUploadStatus("complete");
@@ -105,10 +108,11 @@ function Documents() {
     setResponse(null);
 
     try {
-      const response = await fetch("https://rag-document-assessment.onrender.com//ask", {
+      const response = await fetch(apiUrl("/ask"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(await getAuthHeaders()),
         },
         body: JSON.stringify({
           question: trimmedQuestion,
@@ -119,7 +123,7 @@ function Documents() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data?.detail || "The backend could not answer the question.");
+        throw new Error(errorMessageFrom(data, "The backend could not answer the question."));
       }
 
       const answerText = typeof data?.answer === "string" ? data.answer : "";
