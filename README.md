@@ -266,6 +266,7 @@ Optional backend settings (set them in `.env` locally or in the Render service's
 | `SUPABASE_URL` | unset | Supabase project URL. When set, `/upload`, `/ask`, `/assess` and `/me` require a signed-in user (`Authorization: Bearer <token>`); when unset, auth is off |
 | `SUPABASE_PUBLISHABLE_KEY` | unset | Supabase publishable (anon) key. Lets the backend check legacy HS256 tokens by asking Supabase; set it alongside `SUPABASE_URL` |
 | `SUPABASE_JWT_SECRET` | unset | Optional, legacy HS256 projects only: checks tokens locally instead of asking Supabase. Asymmetric-key tokens are checked via the project's public JWKS |
+| `DATA_DIR` | project folder | Where each signed-in user's index is saved (`<DATA_DIR>/users/<user id>/`). On Render, set it to the persistent disk's mount path, e.g. `/var/data` |
 
 ### Accounts (login and signup)
 
@@ -277,6 +278,18 @@ Accounts use Supabase Auth only (no app data is stored in Supabase). The fronten
 4. Frontend (Render static site): set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (Project Settings → API), then redeploy. Never use the `service_role` key in the frontend.
 
 Run the auth tests with `python -m pytest test_auth.py` (no network or Gemini key needed).
+
+### Per-user documents and persistent storage
+
+When sign-in is on, each user has their own FAISS index and metadata in `<DATA_DIR>/users/<Supabase user id>/` (see `user_store.py`). Uploading a PDF replaces only that user's index, and `/ask` and `/assess` search only that user's index. A user who has not uploaded anything gets HTTP 404 with "Upload a PDF on the Documents page first". When sign-in is off, the shared `vector_store/` folder is used as before.
+
+Render's free plan wipes the server's disk on every restart and redeploy, and free services can't attach a disk. To keep uploads:
+
+1. In the Render backend service, change the instance type to Starter (or higher).
+2. Add a disk (Disks → Add Disk): mount path `/var/data`, size 1 GB.
+3. In Environment, set `DATA_DIR=/var/data` and save (Render redeploys).
+
+Run the storage tests with `python -m pytest test_user_store.py`.
 
 ### Install Frontend Dependencies
 
