@@ -8,6 +8,7 @@ import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
 import { apiUrl } from "../config/api";
 import { errorMessageFrom, getAuthHeaders } from "../lib/supabase";
+import { askQuestionStreaming } from "../lib/askStream";
 import "./Documents.css";
 
 function Documents() {
@@ -108,27 +109,10 @@ function Documents() {
     setResponse(null);
 
     try {
-      const response = await fetch(apiUrl("/ask"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(await getAuthHeaders()),
-        },
-        body: JSON.stringify({
-          question: trimmedQuestion,
-          top_k: 5,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(errorMessageFrom(data, "The backend could not answer the question."));
-      }
-
-      const answerText = typeof data?.answer === "string" ? data.answer : "";
+      // The answer appears as Gemini writes it; sources come once it is finished.
+      const data = await askQuestionStreaming({ question: trimmedQuestion, top_k: 5 }, setAnswer);
       setResponse(data);
-      setAnswer(answerText);
+      setAnswer(typeof data?.answer === "string" ? data.answer : "");
     } catch (error) {
       setResponse(null);
       setAnswer("");
@@ -192,7 +176,7 @@ function Documents() {
 
         <QuestionForm question={question} setQuestion={setQuestion} onSubmit={handleSubmit} loading={loading} />
 
-        {loading && <LoadingState />}
+        {loading && !answer && <LoadingState />}
 
         {!loading && errorMessage && (
           <div className="answer-section">
@@ -206,13 +190,16 @@ function Documents() {
 
         {!loading && !answer && !errorMessage && <EmptyState />}
 
-        {!loading && answer && (
-          <>
-            <div className="answer-section">
-              <h3>Answer</h3>
-              <AnswerCard data={response} answer={answer} />
-            </div>
+        {answer && (
+          <div className="answer-section">
+            <h3>Answer</h3>
+            <AnswerCard data={response} answer={answer} />
+            {loading && <p className="answer-section__streaming">Still writing…</p>}
+          </div>
+        )}
 
+        {!loading && answer && response && (
+          <>
             {response.retrieved_chunks && response.retrieved_chunks.length > 0 && (
               <div className="answer-section">
                 <h3>Retrieved Chunks</h3>
