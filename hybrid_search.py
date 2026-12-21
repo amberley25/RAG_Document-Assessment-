@@ -141,7 +141,10 @@ def resolve_mode(mode: Optional[str] = None) -> str:
 def embed_query(query: str) -> np.ndarray:
     """One Gemini embedding for the question (float32 vector)."""
     try:
-        result = get_gemini_client().models.embed_content(model=EMBEDDING_MODEL, contents=query)
+        # Keep the client in a variable: google-genai closes a Client when it is
+        # garbage collected, so a temporary one can close mid-request.
+        client = get_gemini_client()
+        result = client.models.embed_content(model=EMBEDDING_MODEL, contents=query)
         return np.array(result.embeddings[0].values, dtype=np.float32)
     except Exception as exc:
         raise ValueError(f"Failed to generate query embedding: {exc}") from exc
