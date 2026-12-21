@@ -1,4 +1,5 @@
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -71,6 +72,70 @@ def _classify_answer(answer: str, retrieved_chunks: List[Dict[str, Any]], source
     return "NOT_FOUND"
 
 
+def _similarity(distance: Any) -> Optional[float]:
+    """Turn a FAISS L2 distance into a 0-1 similarity.
+
+    Gemini embeddings are unit length and IndexFlatL2 returns the squared L2
+    distance, so cosine similarity = 1 - distance / 2.
+    """
+    try:
+        value = 1.0 - float(distance) / 2.0
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(1.0, value))
+
+
+def _confidence(
+    status: str,
+    answer: str,
+    sources: List[Dict[str, Any]],
+    evidence: List[Dict[str, Any]],
+) -> Tuple[int, str]:
+    """A 0-100 score for how strongly the cited evidence supports the answer.
+
+    It is a heuristic, not a probability. It combines:
+      * the verdict (FOUND starts higher than PARTIALLY_FOUND; NOT_FOUND and
+        ERROR score 0 because no evidence supports an answer),
+      * how close the cited passages are to the question (embedding similarity),
+      * how many distinct passages the answer cites ([n] markers).
+    Returns (score, label) where label is High (>= 75), Medium (>= 50) or Low.
+    """
+    if status not in {"FOUND", "PARTIALLY_FOUND"}:
+        return 0, "Low"
+
+    distance_by_chunk = {
+        item.get("chunk_id"): item.get("distance") for item in evidence or [] if item.get("chunk_id")
+    }
+    cited_numbers = {
+        int(n)
+        for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", answer or "")
+        for n in group.split(",")
+    }
+    cited_sources = [s for s in sources or [] if s.get("citation") in cited_numbers] or list(sources or [])
+
+    similarities = [
+        sim
+        for sim in (_similarity(distance_by_chunk.get(s.get("chunk_id"))) for s in cited_sources)
+        if sim is not None
+    ]
+    if not similarities:
+        similarities = [
+            sim for sim in (_similarity(item.get("distance")) for item in evidence or []) if sim is not None
+        ]
+    best = max(similarities) if similarities else 0.0
+    # Similarity of 0.5 or less counts as no match, 0.85 or more as a full match.
+    relevance = max(0.0, min(1.0, (best - 0.5) / 0.35))
+    coverage = min(len(cited_sources), 3) / 3
+
+    if status == "FOUND":
+        score = 50 + 35 * relevance + 15 * coverage
+    else:
+        score = 20 + 25 * relevance + 5 * coverage
+    score = int(round(max(0.0, min(100.0, score))))
+    label = "High" if score >= 75 else "Medium" if score >= 50 else "Low"
+    return score, label
+
+
 def assess_document(
     criteria: List[Dict[str, str]],
     top_k: int = 5,
@@ -117,6 +182,8 @@ def assess_document(
             "sources": [],
             "evidence": [],
             "error": None,
+            "confidence": 0,
+            "confidence_label": "Low",
         }
 
         print(f"\n[ASSESSMENT {index}/{total}] Criterion: {criterion}")
@@ -141,6 +208,9 @@ def assess_document(
             result["evidence"] = evidence
             result["status"] = _classify_answer(answer, evidence, sources)
             result["error"] = None
+            result["confidence"], result["confidence_label"] = _confidence(
+                result["status"], answer, sources, evidence
+            )
 
             print(f"[ASSESSMENT {index}/{total}] Status: {result['status']}")
             print(f"[ASSESSMENT {index}/{total}] Evidence chunks: {len(evidence)}")

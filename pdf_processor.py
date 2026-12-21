@@ -9,12 +9,14 @@ import pymupdf
 from typing import List, Dict, Any
 
 
-def extract_text_from_pdf(pdf_path: str) -> List[Dict[str, Any]]:
+def extract_text_from_pdf(pdf_path: str, use_ocr: bool = False) -> List[Dict[str, Any]]:
     """
     Extract text from a PDF file page by page.
 
     Args:
         pdf_path (str): Path to the PDF file.
+        use_ocr (bool): When True, pages with no text layer (scanned pages)
+            are transcribed with OCR (see ocr.py) and marked 'ocr': True.
 
     Returns:
         List[Dict]: A list of dictionaries, each containing:
@@ -75,5 +77,11 @@ def extract_text_from_pdf(pdf_path: str) -> List[Dict[str, Any]]:
     finally:
         # Ensure the PDF is closed properly
         pdf_document.close()
+
+    if use_ocr:
+        # Imported here so plain text extraction never needs the OCR setup.
+        from ocr import ocr_pages
+
+        ocr_pages(pdf_path, pages_data)
 
     return pages_data

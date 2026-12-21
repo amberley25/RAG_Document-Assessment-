@@ -53,6 +53,7 @@ function DocumentLibrary({ library, onDelete, title = "Your documents", emptyHin
             {documents.map((doc) => {
               const details = [
                 doc.pages ? `${doc.pages} page${doc.pages === 1 ? "" : "s"}` : "",
+                doc.ocr_pages ? `${doc.ocr_pages} scanned (OCR)` : "",
                 formatDate(doc.uploaded_at),
               ].filter(Boolean);
               return (

@@ -4,20 +4,23 @@ import shutil
 import tempfile
 import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from auth import auth_enabled, get_current_user
 from document_assessor import assess_document
 from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
+from ocr import OCR_ENABLED
 from pdf_processor import extract_text_from_pdf
+from report_export import build_csv, build_pdf
 from rag_pipeline import run_rag_pipeline, stream_rag_pipeline
 from user_store import (
     delete_document,
@@ -71,6 +74,9 @@ UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
 
 # Most PDFs one user may keep in their library. Configurable via MAX_DOCUMENTS.
 MAX_DOCUMENTS = int(os.getenv("MAX_DOCUMENTS", "20"))
+
+# Most criteria (and document names) one exported report may hold.
+MAX_EXPORT_ITEMS = 200
 
 # Uploads now run in worker threads, so two could finish at once. This lock keeps
 # the index and metadata files from being swapped in by different uploads.
@@ -131,13 +137,20 @@ def _process_uploaded_pdf_file(
         )
 
     try:
-        pages_data = extract_text_from_pdf(str(file_path))
+        # Scanned pages (no text layer) are OCR'd; see ocr.py.
+        pages_data = extract_text_from_pdf(str(file_path), use_ocr=True)
         if not pages_data:
             raise ValueError("The uploaded PDF did not produce any pages for extraction.")
 
         meaningful_pages = [page for page in pages_data if str(page.get("text", "")).strip()]
         if not meaningful_pages:
-            raise ValueError("The uploaded PDF did not contain readable extracted text.")
+            raise ValueError(
+                "The uploaded PDF did not contain readable text, and OCR found none either."
+                if OCR_ENABLED
+                else "The uploaded PDF did not contain readable extracted text (OCR is turned off)."
+            )
+        ocr_page_count = sum(1 for page in meaningful_pages if page.get("ocr"))
+        ocr_skipped_count = sum(1 for page in pages_data if page.get("ocr_skipped"))
     except FileNotFoundError as exc:
         return _safe_process_upload_result(
             success=False,
@@ -265,6 +278,9 @@ def _process_uploaded_pdf_file(
             message="PDF processed successfully and the active vector store was updated.",
         )
         result["pages"] = len(meaningful_pages)
+        result["ocr_pages"] = ocr_page_count
+        if ocr_skipped_count:
+            result["ocr_skipped_pages"] = ocr_skipped_count
         return result
     except Exception as exc:
         for temp_path in (temp_index_path, temp_metadata_path):
@@ -361,6 +377,23 @@ class AssessRequest(BaseModel):
         default=None,
         description="Library documents to search. Leave out to search all of them.",
     )
+
+
+class AssessExportRequest(BaseModel):
+    format: Literal["pdf", "csv"] = Field(default="pdf", description="Report file type")
+    report: Dict[str, Any] = Field(..., description="The response body of POST /assess")
+    title: str = Field(default="Assessment report", max_length=200)
+    documents: List[str] = Field(default_factory=list, max_length=MAX_EXPORT_ITEMS)
+
+    @field_validator("report")
+    @classmethod
+    def validate_report(cls, value: Dict[str, Any]) -> Dict[str, Any]:
+        results = value.get("assessment_results")
+        if not isinstance(results, list) or not results:
+            raise ValueError("report must contain assessment_results from POST /assess.")
+        if len(results) > MAX_EXPORT_ITEMS:
+            raise ValueError(f"A report can hold at most {MAX_EXPORT_ITEMS} criteria.")
+        return value
 
 
 @app.get("/")
@@ -502,11 +535,18 @@ async def upload_document(
                 "name": safe_name,
                 "pages": result.get("pages"),
                 "chunks": result.get("chunks_created"),
+                "ocr_pages": result.get("ocr_pages", 0),
             },
         )
         os.replace(staging_dir, document_dir)
         result["document_id"] = document_id
         result["message"] = "PDF processed successfully and added to your library."
+        if result.get("ocr_pages"):
+            result["message"] += f" {result['ocr_pages']} scanned page(s) were read with OCR."
+        if result.get("ocr_skipped_pages"):
+            result["message"] += (
+                f" {result['ocr_skipped_pages']} more scanned page(s) were skipped (OCR page limit)."
+            )
         return result
     except ValueError as exc:
         raise HTTPException(
@@ -678,3 +718,35 @@ def assess_criteria(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Document assessment failed: {str(exc)}",
         ) from exc
+
+
+@app.post("/assess/export")
+def export_assessment(
+    payload: AssessExportRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> Response:
+    """Turn an /assess result into a downloadable PDF or CSV report.
+
+    The frontend sends back the result it already shows, so the assessment is
+    not run again.
+    """
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    try:
+        if payload.format == "csv":
+            body = build_csv(payload.report)
+            media_type = "text/csv; charset=utf-8"
+        else:
+            body = build_pdf(payload.report, title=payload.title.strip() or "Assessment report", documents=payload.documents)
+            media_type = "application/pdf"
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Could not build the report: {exc}",
+        ) from exc
+
+    filename = f"assessment-report-{stamp}.{payload.format}"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
