@@ -272,3 +272,10 @@
     align-items: flex-start;
   }
 }
+
+/* Shown under the answer while it is still arriving */
+.answer-section__streaming {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
