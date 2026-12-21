@@ -37,7 +37,7 @@ def make_token(key=SECRET, algorithm="HS256", **overrides):
 def client(monkeypatch):
     monkeypatch.setattr(main, "run_rag_pipeline", lambda question, top_k, **paths: {"answer": "stub"})
     # These tests are about sign-in only; per-user storage is covered in test_user_store.py.
-    monkeypatch.setattr(main, "has_store", lambda user: True)
+    monkeypatch.setattr(main, "_selected_stores", lambda user, document_ids: [])
     return TestClient(main.app)
 
 

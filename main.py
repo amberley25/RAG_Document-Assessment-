@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 import threading
 import uuid
@@ -18,7 +19,14 @@ from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
 from pdf_processor import extract_text_from_pdf
 from rag_pipeline import run_rag_pipeline, stream_rag_pipeline
-from user_store import has_store, store_paths
+from user_store import (
+    delete_document,
+    document_paths,
+    list_documents,
+    new_document,
+    store_paths,
+    write_document_info,
+)
 from vector_store import create_faiss_index, save_vector_store
 
 
@@ -46,7 +54,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_get_allowed_origins(),
     allow_credentials=True,
-    allow_methods=["POST", "GET", "OPTIONS"],
+    allow_methods=["POST", "GET", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -60,6 +68,9 @@ INDEX_PATH, METADATA_PATH = store_paths(None)
 MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
 UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
+
+# Most PDFs one user may keep in their library. Configurable via MAX_DOCUMENTS.
+MAX_DOCUMENTS = int(os.getenv("MAX_DOCUMENTS", "20"))
 
 # Uploads now run in worker threads, so two could finish at once. This lock keeps
 # the index and metadata files from being swapped in by different uploads.
@@ -246,13 +257,15 @@ def _process_uploaded_pdf_file(
             os.replace(temp_index_path, str(index_path))
             os.replace(temp_metadata_path, str(metadata_path))
 
-        return _safe_process_upload_result(
+        result = _safe_process_upload_result(
             success=True,
             document_name=resolved_document_name,
             chunks_created=len(chunks_data),
             status="ready",
             message="PDF processed successfully and the active vector store was updated.",
         )
+        result["pages"] = len(meaningful_pages)
+        return result
     except Exception as exc:
         for temp_path in (temp_index_path, temp_metadata_path):
             if temp_path and os.path.exists(temp_path):
@@ -281,24 +294,45 @@ def _user_store_paths(user: Optional[Dict[str, Any]]):
         ) from exc
 
 
-def _require_user_store(user: Optional[Dict[str, Any]]):
-    """Return the user's store paths, or a clear 404 if they have not uploaded a PDF yet.
+def _library_documents(user: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The user's documents; 401 if the token has no usable user id."""
+    _user_store_paths(user)
+    return list_documents(user)
 
-    When sign-in is off, the shared store is used and missing files are reported
-    by the pipeline as before.
+
+def _selected_stores(user: Optional[Dict[str, Any]], document_ids: Optional[List[str]]):
+    """(index_path, metadata_path) for each document to search.
+
+    No document_ids (or an empty list) means every document in the library.
+    A clear 404 if the library is empty or an id isn't in it.
     """
-    paths = _user_store_paths(user)
-    if user and not has_store(user):
+    documents = _library_documents(user)
+    if not documents:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="You have not uploaded a document yet. Upload a PDF on the Documents page first.",
         )
-    return paths
+
+    ids = list(dict.fromkeys(document_ids or [])) or [doc["id"] for doc in documents]
+    stores = []
+    for document_id in ids:
+        try:
+            stores.append(document_paths(user, document_id))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One of the chosen documents is no longer in your library. Refresh the page and pick again.",
+            ) from exc
+    return stores
 
 
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, description="Question to ask the RAG pipeline")
     top_k: int = Field(default=5, gt=0, description="Number of retrieved chunks to use")
+    document_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Library documents to search. Leave out to search all of them.",
+    )
 
     @field_validator("question")
     @classmethod
@@ -323,6 +357,10 @@ class AssessmentCriterion(BaseModel):
 class AssessRequest(BaseModel):
     criteria: List[AssessmentCriterion] = Field(..., min_length=1, description="List of assessment criteria")
     top_k: int = Field(default=5, gt=0, description="Number of retrieved chunks to use per criterion")
+    document_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Library documents to search. Leave out to search all of them.",
+    )
 
 
 @app.get("/")
@@ -337,6 +375,7 @@ def root() -> dict:
             "ask_stream": "/ask/stream",
             "assess": "/assess",
             "upload": "/upload",
+            "documents": "/documents",
             "me": "/me",
         },
     }
@@ -347,7 +386,7 @@ async def upload_document(
     file: UploadFile = File(...),
     user: Optional[Dict[str, Any]] = Depends(get_current_user),
 ) -> dict:
-    """Upload a PDF, rebuild the active vector store, and return processing status."""
+    """Upload a PDF, add it to the user's library, and return processing status."""
     if file is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -388,8 +427,24 @@ async def upload_document(
             },
         )
 
-    # Each signed-in user's upload replaces only their own index.
-    index_path, metadata_path = _user_store_paths(user)
+    # Each upload becomes a new document in this user's library. It is built in
+    # a ".partial" folder and only renamed into place once fully processed, so
+    # a failed upload never shows up and never touches other documents.
+    if len(_library_documents(user)) >= MAX_DOCUMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "success": False,
+                "document_name": safe_name,
+                "chunks_created": None,
+                "status": "error",
+                "message": f"Your library already has {MAX_DOCUMENTS} documents. Delete one before adding another.",
+            },
+        )
+    document_id, document_dir = new_document(user)
+    staging_dir = document_dir.with_name(document_dir.name + ".partial")
+    index_path = staging_dir / "index.faiss"
+    metadata_path = staging_dir / "metadata.pkl"
 
     temp_dir = Path(tempfile.gettempdir()) / "rag_document_uploads"
     temp_dir.mkdir(parents=True, exist_ok=True)
@@ -440,6 +495,18 @@ async def upload_document(
                 detail=result,
             )
 
+        write_document_info(
+            staging_dir,
+            {
+                "id": document_id,
+                "name": safe_name,
+                "pages": result.get("pages"),
+                "chunks": result.get("chunks_created"),
+            },
+        )
+        os.replace(staging_dir, document_dir)
+        result["document_id"] = document_id
+        result["message"] = "PDF processed successfully and added to your library."
         return result
     except ValueError as exc:
         raise HTTPException(
@@ -471,6 +538,29 @@ async def upload_document(
                 saved_path.unlink()
             except OSError:
                 pass
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+@app.get("/documents")
+def get_documents(user: Optional[Dict[str, Any]] = Depends(get_current_user)) -> dict:
+    """List the PDFs in the user's library: id, name, pages, chunks, uploaded_at."""
+    return {"documents": _library_documents(user), "max_documents": MAX_DOCUMENTS}
+
+
+@app.delete("/documents/{document_id}")
+def remove_document(
+    document_id: str,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> dict:
+    """Delete one PDF (its index and metadata) from the user's library."""
+    _user_store_paths(user)
+    if not delete_document(user, document_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="That document is not in your library.",
+        )
+    return {"deleted": document_id, "documents": list_documents(user)}
 
 
 @app.get("/health")
@@ -495,13 +585,12 @@ def ask_question(
     user: Optional[Dict[str, Any]] = Depends(get_current_user),
 ) -> dict:
     """Ask a grounded question through the existing RAG pipeline."""
-    index_path, metadata_path = _require_user_store(user)
+    stores = _selected_stores(user, payload.document_ids)
     try:
         result = run_rag_pipeline(
             question=payload.question,
             top_k=payload.top_k,
-            index_path=index_path,
-            metadata_path=metadata_path,
+            stores=stores,
         )
         return result
     except ValueError as exc:
@@ -535,15 +624,14 @@ def ask_question_stream(
     Sign-in and the "no document yet" check happen before streaming starts, so
     those still come back as normal 401/404 responses.
     """
-    index_path, metadata_path = _require_user_store(user)
+    stores = _selected_stores(user, payload.document_ids)
 
     def events():
         try:
             for event in stream_rag_pipeline(
                 question=payload.question,
                 top_k=payload.top_k,
-                index_path=index_path,
-                metadata_path=metadata_path,
+                stores=stores,
             ):
                 yield json.dumps(event) + "\n"
         except FileNotFoundError as exc:
@@ -568,7 +656,7 @@ def assess_criteria(
     user: Optional[Dict[str, Any]] = Depends(get_current_user),
 ) -> dict:
     """Assess a document against multiple criteria using the existing assessment module."""
-    index_path, metadata_path = _require_user_store(user)
+    stores = _selected_stores(user, payload.document_ids)
     try:
         criteria_payload = [
             {"criterion": item.criterion, "question": item.question}
@@ -577,8 +665,7 @@ def assess_criteria(
         result = assess_document(
             criteria=criteria_payload,
             top_k=payload.top_k,
-            index_path=index_path,
-            metadata_path=metadata_path,
+            stores=stores,
         )
         return result
     except ValueError as exc:

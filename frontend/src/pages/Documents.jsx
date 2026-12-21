@@ -6,6 +6,8 @@ import EmptyState from "../components/EmptyState";
 import LoadingState from "../components/LoadingState";
 import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
+import DocumentLibrary from "../components/DocumentLibrary";
+import useLibrary from "../hooks/useLibrary";
 import { apiUrl } from "../config/api";
 import { errorMessageFrom, getAuthHeaders } from "../lib/supabase";
 import { askQuestionStreaming } from "../lib/askStream";
@@ -24,6 +26,9 @@ function Documents() {
   const [fileError, setFileError] = useState("");
   const [uploadStatus, setUploadStatus] = useState("idle");
   const [uploadMessage, setUploadMessage] = useState("");
+  const library = useLibrary();
+  // Older backends have no library: then questions go to the last upload, as before.
+  const canAsk = library.unavailable ? uploadStatus === "complete" : library.selectedIds.length > 0;
 
   const validatePdfFile = (file) => {
     if (!file) {
@@ -82,6 +87,10 @@ function Documents() {
       setUploadStatus("complete");
       setUploadMessage(data?.message || "Document processed successfully.");
       setFileError("");
+      // Show the new PDF in the library, already ticked.
+      if (!library.unavailable) {
+        await library.refresh(data?.document_id ? [data.document_id] : []);
+      }
     } catch (error) {
       setUploadStatus("selected");
       setFileError(error.message || "Unable to upload the document.");
@@ -97,8 +106,12 @@ function Documents() {
       return;
     }
 
-    if (uploadStatus !== "complete") {
-      setFileError("Please process a document before asking questions.");
+    if (!canAsk) {
+      setFileError(
+        library.unavailable || library.documents.length === 0
+          ? "Please process a document before asking questions."
+          : "Tick at least one document to search.",
+      );
       return;
     }
 
@@ -114,7 +127,11 @@ function Documents() {
 
     try {
       // The answer appears as Gemini writes it; sources come once it is finished.
-      const data = await askQuestionStreaming({ question: trimmedQuestion, top_k: 5 }, setAnswer);
+      const body = { question: trimmedQuestion, top_k: 5 };
+      if (!library.unavailable) {
+        body.document_ids = library.selectedIds;
+      }
+      const data = await askQuestionStreaming(body, setAnswer);
       setResponse(data);
       setAnswer(typeof data?.answer === "string" ? data.answer : "");
     } catch (error) {
@@ -132,7 +149,7 @@ function Documents() {
         <span className="documents-hero__label">Assessment Workspace</span>
         <h1>Document Assessment</h1>
         <p>
-          Upload a PDF, confirm the document is ready, and then ask questions about the indexed document to review grounded answers and supporting evidence.
+          Upload one or more PDFs to your library, tick the ones to search, and then ask questions to review grounded answers with the document and page each one comes from.
         </p>
       </header>
 
@@ -142,7 +159,7 @@ function Documents() {
           <span className="documents-flow__arrow">↓</span>
           <span>Process Document</span>
           <span className="documents-flow__arrow">↓</span>
-          <span>Document Ready</span>
+          <span>Choose Documents</span>
           <span className="documents-flow__arrow">↓</span>
           <span>Ask Questions</span>
           <span className="documents-flow__arrow">↓</span>
@@ -166,9 +183,15 @@ function Documents() {
           <DocumentStatus file={selectedFile} uploadStatus={uploadStatus} uploadMessage={uploadMessage} />
         </div>
 
-        {uploadStatus !== "complete" && (
+        {!library.unavailable && <DocumentLibrary library={library} onDelete={library.remove} />}
+
+        {!canAsk && (
           <div className="upload-block__waiting">
-            <p>Document assessment is waiting for a processed document.</p>
+            <p>
+              {library.unavailable || library.documents.length === 0
+                ? "Document assessment is waiting for a processed document."
+                : "Tick at least one document above to ask questions."}
+            </p>
           </div>
         )}
 

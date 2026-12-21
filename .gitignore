@@ -5,3 +5,4 @@ __pycache__/
 .streamlit/secrets.toml
 # Per-user vector stores (DATA_DIR/users/<id>/) when DATA_DIR is the project folder
 /users/
+vector_store/docs/
