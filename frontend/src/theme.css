@@ -1,0 +1,63 @@
+/* Colour tokens for light and dark mode. Every stylesheet uses these
+   variables instead of fixed colours, so switching data-theme on <html>
+   re-colours the whole site. */
+:root {
+  color-scheme: light;
+  --bg: #f5f8ff;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --nav-bg: rgba(255, 255, 255, 0.9);
+  --text: #0f172a;
+  --text-muted: #475467;
+  --text-subtle: #667085;
+  --border: #e7edf5;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-text: #1d4ed8;
+  --accent-soft: #eef4ff;
+  --accent-border: #8ab4ff;
+  --success-text: #15803d;
+  --success-soft: #ecfdf3;
+  --success-border: #cfe6d5;
+  --danger-text: #b42318;
+  --danger-soft: #fef3f2;
+  --danger-border: #fda29b;
+  --warn-text: #b54708;
+  --warn-soft: #fffaeb;
+  --warn-border: #fcd28c;
+  --highlight: #fef08a;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1120;
+  --surface: #111a2e;
+  --surface-2: #16213a;
+  --nav-bg: rgba(11, 17, 32, 0.88);
+  --text: #e6edf7;
+  --text-muted: #a3b1c6;
+  --text-subtle: #8494ab;
+  --border: #253350;
+  --accent: #3b6ef0;
+  --accent-hover: #5582f5;
+  --accent-text: #8fb3ff;
+  --accent-soft: #1a2a4d;
+  --accent-border: #4b72c9;
+  --success-text: #6fd59a;
+  --success-soft: #0f2a1d;
+  --success-border: #1f5136;
+  --danger-text: #ff9b8f;
+  --danger-soft: #3a1714;
+  --danger-border: #7a2c24;
+  --warn-text: #f7c56b;
+  --warn-soft: #33260c;
+  --warn-border: #6b4f16;
+  --highlight: #5c4d0e;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}

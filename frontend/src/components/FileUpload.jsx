@@ -11,10 +11,44 @@ function formatFileSize(size) {
   return `${value.toFixed(value >= 10 || index === 0 ? 0 : 1)} ${units[index]}`;
 }
 
+// Bar for the two upload stages: sending the bytes (real percentage), then
+// the backend reading and indexing the PDF (no percentage, so it animates).
+function UploadProgress({ progress }) {
+  const sending = progress.phase === "uploading";
+  const label = sending
+    ? `Uploading… ${progress.percent}%`
+    : "Reading and indexing the PDF… large or scanned files can take a minute.";
+
+  return (
+    <div className="file-upload__progress" role="status" aria-live="polite">
+      <div
+        className={`file-upload__progress-track ${sending ? "" : "file-upload__progress-track--busy"}`}
+        role="progressbar"
+        aria-label="Upload progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={sending ? progress.percent : undefined}
+      >
+        <div
+          className="file-upload__progress-fill"
+          style={{ width: sending ? `${progress.percent}%` : undefined }}
+        />
+      </div>
+      <div className="file-upload__progress-steps">
+        <span className={sending ? "is-active" : "is-done"}>1. Upload</span>
+        <span className={sending ? "" : "is-active"}>2. Extract text &amp; OCR</span>
+        <span className={sending ? "" : "is-active"}>3. Embed &amp; index</span>
+      </div>
+      <p className="file-upload__progress-label">{label}</p>
+    </div>
+  );
+}
+
 function FileUpload({
   selectedFile,
   fileError,
   uploadStatus,
+  uploadProgress,
   onFileSelect,
   onRemoveFile,
   onProcessDocument,
@@ -91,19 +125,24 @@ function FileUpload({
               type="button"
               className="file-upload__remove"
               onClick={onRemoveFile}
+              disabled={processing}
             >
               Remove
             </button>
           </div>
 
-          <button
-            type="button"
-            className="primary-button file-upload__process"
-            onClick={onProcessDocument}
-            disabled={processing}
-          >
-            {processing ? "Processing..." : "Process Document"}
-          </button>
+          {processing && uploadProgress ? (
+            <UploadProgress progress={uploadProgress} />
+          ) : (
+            <button
+              type="button"
+              className="primary-button file-upload__process"
+              onClick={onProcessDocument}
+              disabled={processing}
+            >
+              {processing ? "Processing..." : "Process Document"}
+            </button>
+          )}
         </div>
       )}
 

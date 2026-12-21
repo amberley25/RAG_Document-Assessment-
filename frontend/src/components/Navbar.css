@@ -2,9 +2,9 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--nav-bg);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid #e7edf5;
+  border-bottom: 1px solid var(--border);
 }
 
 .navbar__inner {
@@ -22,7 +22,7 @@
   align-items: center;
   gap: 0.75rem;
   text-decoration: none;
-  color: #0f172a;
+  color: var(--text);
   font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -35,8 +35,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 0.7rem;
-  background: linear-gradient(135deg, #e0ebff, #d7f0ff);
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: 1rem;
   box-shadow: inset 0 0 0 1px rgba(29, 78, 216, 0.1);
 }
@@ -49,7 +49,7 @@
 
 .navbar__link {
   text-decoration: none;
-  color: #475467;
+  color: var(--text-muted);
   font-weight: 600;
   padding: 0.7rem 0.9rem;
   border-radius: 0.75rem;
@@ -58,25 +58,25 @@
 
 .navbar__link:hover,
 .navbar__link:focus-visible {
-  background: #f2f6ff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   outline: none;
 }
 
 .navbar__link.active {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   box-shadow: inset 0 0 0 1px rgba(29, 78, 216, 0.12);
 }
 
 .navbar__link--primary {
-  background: #1d4ed8;
+  background: var(--accent);
   color: #ffffff;
 }
 
 .navbar__link--primary:hover,
 .navbar__link--primary:focus-visible {
-  background: #1e40af;
+  background: var(--accent-hover);
   color: #ffffff;
 }
 
@@ -85,7 +85,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #344054;
+  color: var(--text-muted);
   font-weight: 600;
   padding: 0 0.4rem;
 }
@@ -95,6 +95,28 @@
   background: none;
   font-size: 1rem;
   cursor: pointer;
+}
+
+.navbar__theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-left: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 1.05rem;
+  transition: all 0.2s ease;
+}
+
+.navbar__theme:hover,
+.navbar__theme:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  outline: none;
 }
 
 @media (max-width: 640px) {
@@ -107,6 +129,7 @@
   .navbar__links {
     width: 100%;
     justify-content: center;
+    flex-wrap: wrap;
   }
 
   .navbar__brand {
