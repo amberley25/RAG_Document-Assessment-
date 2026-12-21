@@ -584,3 +584,24 @@ The current application is functional as implemented, but the following are not 
 ## Final Notes
 
 This project is a working local RAG application focused on document assessment and grounded question answering for uploaded PDFs. It combines a FastAPI backend, Google Gemini AI services, a FAISS vector store, and a React frontend in a simple, end-to-end workflow suitable for local development and project submission review.
+
+## Hybrid Search and Reranking
+
+Ask, streaming Ask and Assessment retrieve chunks with `hybrid_search.py`:
+
+1. **Semantic**: the question's Gemini embedding is searched in FAISS.
+2. **Keyword**: BM25 scores every chunk of the chosen documents for the question's words (exact terms such as `T568B`, `tracert`, `arp -a`).
+3. **Fusion**: Reciprocal Rank Fusion merges the two candidate lists.
+4. **Rerank**: candidates are re-scored by semantic similarity, BM25 score and the share of question terms they contain, and the top `top_k` are sent to Gemini.
+
+It needs no extra model or package. Settings (optional env vars): `RETRIEVAL_MODE` (`hybrid` default, `semantic`, `keyword`), `RERANK_SEMANTIC_WEIGHT` (0.55), `RERANK_KEYWORD_WEIGHT` (0.30), `RERANK_COVERAGE_WEIGHT` (0.15).
+
+## Evaluation Dashboard
+
+The **Evaluation** page runs a fixed test set (`eval/benchmark_cases.json`, 15 questions on the sample networking lab PDF whose index ships in `eval/benchmark/`) and shows:
+
+- Retrieval hit rate, MRR and page recall for semantic, keyword and hybrid search side by side
+- Answer accuracy (expected keywords present), "not found" accuracy for questions the document does not answer, citation accuracy and average answer time
+- A question-by-question table and a history of earlier runs
+
+API: `GET /eval/benchmark`, `POST /eval/run` (`include_answers`, `top_k`; `test_set: "custom"` with `cases` and `document_ids` runs your own questions on your library), `GET /eval/results`. Runs are saved as `eval_runs.json` in the user's library folder. `EVAL_MAX_WORKERS` (default 3) limits parallel Gemini calls.

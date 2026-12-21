@@ -18,13 +18,21 @@ from auth import auth_enabled, get_current_user
 from document_assessor import assess_document
 from document_chunker import chunk_extracted_pages
 from embeddings import generate_embeddings_for_chunks
+from evaluation import (
+    load_benchmark,
+    load_benchmark_store,
+    load_runs,
+    run_evaluation,
+    save_run,
+)
 from ocr import OCR_ENABLED
 from pdf_processor import extract_text_from_pdf
 from report_export import build_csv, build_pdf
-from rag_pipeline import run_rag_pipeline, stream_rag_pipeline
+from rag_pipeline import _load_for_question, run_rag_pipeline, stream_rag_pipeline
 from user_store import (
     delete_document,
     document_paths,
+    library_dir,
     list_documents,
     new_document,
     store_paths,
@@ -74,6 +82,13 @@ UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
 
 # Most PDFs one user may keep in their library. Configurable via MAX_DOCUMENTS.
 MAX_DOCUMENTS = int(os.getenv("MAX_DOCUMENTS", "20"))
+
+# Most questions in one custom evaluation run.
+MAX_EVAL_CASES = 30
+
+# Users with an evaluation running (one at a time per user, it is Gemini-heavy).
+_EVAL_RUNNING: set = set()
+_EVAL_RUNNING_LOCK = threading.Lock()
 
 # Most criteria (and document names) one exported report may hold.
 MAX_EXPORT_ITEMS = 200
@@ -396,6 +411,26 @@ class AssessExportRequest(BaseModel):
         return value
 
 
+class EvalCase(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=40)
+    question: str = Field(..., min_length=1, max_length=1000)
+    expected_pages: List[int] = Field(default_factory=list, max_length=50)
+    expected_document: Optional[str] = Field(default=None, max_length=300)
+    answer_keywords: List[str] = Field(default_factory=list, max_length=20)
+    answerable: bool = True
+
+
+class EvalRunRequest(BaseModel):
+    test_set: Literal["benchmark", "custom"] = Field(
+        default="benchmark",
+        description="'benchmark' runs the built-in test set; 'custom' runs `cases` on your library.",
+    )
+    cases: List[EvalCase] = Field(default_factory=list, max_length=MAX_EVAL_CASES)
+    document_ids: Optional[List[str]] = None
+    top_k: int = Field(default=5, gt=0, le=20)
+    include_answers: bool = Field(default=True, description="Also generate and grade answers (slower).")
+
+
 @app.get("/")
 def root() -> dict:
     """Return a welcome message and available API endpoints."""
@@ -409,6 +444,7 @@ def root() -> dict:
             "assess": "/assess",
             "upload": "/upload",
             "documents": "/documents",
+            "evaluation": "/eval/results",
             "me": "/me",
         },
     }
@@ -750,3 +786,78 @@ def export_assessment(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _eval_folder(user: Optional[Dict[str, Any]]) -> Path:
+    _user_store_paths(user)
+    return library_dir(user)
+
+
+@app.get("/eval/benchmark")
+def get_eval_benchmark() -> dict:
+    """The built-in test set: its document and questions with expected pages."""
+    return load_benchmark()
+
+
+@app.get("/eval/results")
+def get_eval_results(user: Optional[Dict[str, Any]] = Depends(get_current_user)) -> dict:
+    """The user's last evaluation run (full detail) and a short history of earlier runs."""
+    return load_runs(_eval_folder(user))
+
+
+@app.post("/eval/run")
+def run_eval(
+    payload: EvalRunRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user),
+) -> dict:
+    """Measure retrieval (semantic vs keyword vs hybrid) and answer accuracy on a test set.
+
+    Takes about a minute with answers on (one Gemini answer per question).
+    The result is saved, so GET /eval/results returns it later.
+    """
+    folder = _eval_folder(user)
+    if payload.test_set == "custom":
+        if not payload.cases:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add at least one test question.")
+        stores = _selected_stores(user, payload.document_ids)
+        cases = [case.model_dump() for case in payload.cases]
+        name = "Custom test set"
+    else:
+        stores = None
+        benchmark = load_benchmark()
+        cases = benchmark["cases"]
+        name = benchmark.get("name", "Benchmark")
+
+    run_key = str(folder)
+    with _EVAL_RUNNING_LOCK:
+        if run_key in _EVAL_RUNNING:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An evaluation is already running for your account. Wait for it to finish.",
+            )
+        _EVAL_RUNNING.add(run_key)
+    try:
+        if stores is None:
+            index, metadata = load_benchmark_store()
+        else:
+            index, metadata = _load_for_question(None, None, stores)
+        report = run_evaluation(
+            cases,
+            index,
+            metadata,
+            top_k=payload.top_k,
+            include_answers=payload.include_answers,
+            name=name,
+        )
+        save_run(folder, report)
+        return report
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Evaluation failed: {exc}",
+        ) from exc
+    finally:
+        with _EVAL_RUNNING_LOCK:
+            _EVAL_RUNNING.discard(run_key)

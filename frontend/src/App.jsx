@@ -6,6 +6,7 @@ import Home from "./pages/Home";
 import Documents from "./pages/Documents";
 import AskAI from "./pages/AskAI";
 import Assessment from "./pages/Assessment";
+import Evaluation from "./pages/Evaluation";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 
@@ -21,6 +22,7 @@ function App() {
         <Route path="/documents" element={<ProtectedRoute><Documents /></ProtectedRoute>} />
         <Route path="/ask-ai" element={<ProtectedRoute><AskAI /></ProtectedRoute>} />
         <Route path="/assessment" element={<ProtectedRoute><Assessment /></ProtectedRoute>} />
+        <Route path="/evaluation" element={<ProtectedRoute><Evaluation /></ProtectedRoute>} />
       </Routes>
     </div>
   );

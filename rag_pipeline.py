@@ -6,7 +6,7 @@ import faiss
 import numpy as np
 
 from llm import generate_grounded_answer, stream_grounded_answer
-from retriever import retrieve_relevant_chunks
+from hybrid_search import search as retrieve_chunks
 from vector_store import load_vector_store
 
 
@@ -129,8 +129,8 @@ def run_rag_pipeline(
         print("\n[STEP 1/4] Loading vector store...")
         index, metadata = _load_for_question(index_path, metadata_path, stores)
 
-        print("\n[STEP 2/4] Performing semantic retrieval...")
-        retrieval_results = retrieve_relevant_chunks(
+        print("\n[STEP 2/4] Retrieving chunks (hybrid keyword + semantic search)...")
+        retrieval_results = retrieve_chunks(
             query=normalized_question,
             index=index,
             metadata=metadata,
@@ -200,7 +200,7 @@ def stream_rag_pipeline(
     print(f"[INFO] Streaming question: {normalized_question} (top_k={top_k})")
 
     index, metadata = _load_for_question(index_path, metadata_path, stores)
-    retrieval_results = retrieve_relevant_chunks(
+    retrieval_results = retrieve_chunks(
         query=normalized_question,
         index=index,
         metadata=metadata,

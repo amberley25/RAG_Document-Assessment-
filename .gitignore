@@ -6,3 +6,4 @@ __pycache__/
 # Per-user vector stores (DATA_DIR/users/<id>/) when DATA_DIR is the project folder
 /users/
 vector_store/docs/
+vector_store/eval_runs.json

@@ -1,0 +1,22 @@
+{
+  "name": "Networking lab benchmark",
+  "description": "15 questions about the sample networking lab write-up (13 pages): 13 with a known answer page, 2 that the document does not answer. Answer keywords use | for alternatives.",
+  "document": "sample.pdf",
+  "cases": [
+    {"id": "q01", "question": "How many positions and contacts does an RJ45 connector have?", "expected_pages": [1], "answer_keywords": ["8P8C|8 position|eight"]},
+    {"id": "q02", "question": "What is the maximum speed and frequency of a CAT5e cable?", "expected_pages": [2], "answer_keywords": ["1 Gbps|1Gbps", "100 MHz|100MHz"]},
+    {"id": "q03", "question": "Up to what distance does CAT6 support 10 Gbps?", "expected_pages": [3], "answer_keywords": ["55"]},
+    {"id": "q04", "question": "Why are the wires inside CAT cables twisted together?", "expected_pages": [2], "answer_keywords": ["interference|EMI", "crosstalk"]},
+    {"id": "q05", "question": "Which wiring standards are used at the two ends of a straight through cable?", "expected_pages": [4], "answer_keywords": ["same", "T568A|T568B"]},
+    {"id": "q06", "question": "Which devices are connected with a cross over cable?", "expected_pages": [4, 5], "answer_keywords": ["PC to PC|PC-to-PC|computer", "switch"]},
+    {"id": "q07", "question": "What feature of modern devices reduces the need for crossover cables?", "expected_pages": [5], "answer_keywords": ["MDI"]},
+    {"id": "q08", "question": "What is the main difference between T568A and T568B?", "expected_pages": [6, 7], "answer_keywords": ["green", "orange"]},
+    {"id": "q09", "question": "What three operations does a crimping tool perform?", "expected_pages": [7], "answer_keywords": ["cut", "strip", "crimp"]},
+    {"id": "q10", "question": "How do you test a finished cable after crimping?", "expected_pages": [8], "answer_keywords": ["tester"]},
+    {"id": "q11", "question": "Which protocol does the ping command use?", "expected_pages": [8], "answer_keywords": ["ICMP"]},
+    {"id": "q12", "question": "What does the tracert command show?", "expected_pages": [10], "answer_keywords": ["path|route", "hop|router"]},
+    {"id": "q13", "question": "Which command shows the ARP cache?", "expected_pages": [11], "answer_keywords": ["arp -a"]},
+    {"id": "q14", "question": "What is the price of a CAT6 cable in rupees?", "expected_pages": [], "answer_keywords": [], "answerable": false},
+    {"id": "q15", "question": "Which Wi-Fi standard offers the fastest wireless speed?", "expected_pages": [], "answer_keywords": [], "answerable": false}
+  ]
+}
