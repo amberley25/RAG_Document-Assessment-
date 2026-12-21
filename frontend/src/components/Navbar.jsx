@@ -1,10 +1,13 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import useTheme from "../hooks/useTheme";
 import "./Navbar.css";
 
 function Navbar() {
   const { authConfigured, user, signOut } = useAuth();
   const navigate = useNavigate();
+  const { theme, toggleTheme } = useTheme();
+  const nextTheme = theme === "dark" ? "light" : "dark";
   const displayName = user?.user_metadata?.full_name || user?.email;
 
   const handleSignOut = async () => {
@@ -53,6 +56,15 @@ function Navbar() {
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="navbar__theme"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${nextTheme} mode`}
+            title={`Switch to ${nextTheme} mode`}
+          >
+            <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
+          </button>
         </nav>
       </div>
     </header>

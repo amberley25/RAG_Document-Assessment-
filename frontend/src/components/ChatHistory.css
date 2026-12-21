@@ -1,0 +1,131 @@
+.chat-history {
+  margin-top: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface-2);
+  padding: 1.1rem 1.1rem 0.6rem;
+}
+
+.chat-history__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.chat-history__header h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chat-history__count {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.chat-history__clear {
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.chat-history__clear:hover,
+.chat-history__clear:focus-visible {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  outline: none;
+}
+
+.chat-history__note {
+  margin: 0.3rem 0 0.8rem;
+  font-size: 0.85rem;
+  color: var(--text-subtle);
+}
+
+.chat-history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.chat-history__item {
+  display: flex;
+  align-items: stretch;
+  gap: 0.3rem;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  background: var(--surface);
+}
+
+.chat-history__item.is-active {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.chat-history__open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 0.7rem 0.85rem;
+  cursor: pointer;
+  border-radius: 0.8rem;
+  color: var(--text);
+}
+
+.chat-history__open:hover,
+.chat-history__open:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.chat-history__question {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-history__meta {
+  font-size: 0.8rem;
+  color: var(--text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-history__remove {
+  border: none;
+  background: none;
+  color: var(--text-subtle);
+  font-size: 1.2rem;
+  padding: 0 0.8rem;
+  cursor: pointer;
+  border-radius: 0.8rem;
+}
+
+.chat-history__remove:hover,
+.chat-history__remove:focus-visible {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  outline: none;
+}

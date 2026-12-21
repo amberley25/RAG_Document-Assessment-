@@ -9,8 +9,8 @@
 .auth-card {
   width: 100%;
   max-width: 420px;
-  background: #ffffff;
-  border: 1px solid #e7edf5;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 1.5rem;
   padding: 2rem;
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.04);
@@ -20,8 +20,8 @@
   display: inline-flex;
   padding: 0.45rem 0.8rem;
   border-radius: 999px;
-  background: #eef4ff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -32,13 +32,13 @@
 .auth-card h1 {
   margin: 1rem 0 0.5rem;
   font-size: 2rem;
-  color: #0f172a;
+  color: var(--text);
   letter-spacing: -0.04em;
 }
 
 .auth-card__intro {
   margin: 0 0 1.5rem;
-  color: #475467;
+  color: var(--text-muted);
   line-height: 1.6;
 }
 
@@ -54,21 +54,21 @@
   gap: 0.4rem;
   font-weight: 600;
   font-size: 0.9rem;
-  color: #344054;
+  color: var(--text-muted);
 }
 
 .auth-form input {
   padding: 0.75rem 0.9rem;
-  border: 1px solid #d0d5dd;
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
   font-size: 1rem;
-  color: #0f172a;
-  background: #ffffff;
+  color: var(--text);
+  background: var(--surface);
 }
 
 .auth-form input:focus {
   outline: none;
-  border-color: #1d4ed8;
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
 }
 
@@ -77,7 +77,7 @@
   padding: 0.85rem 1rem;
   border: none;
   border-radius: 0.75rem;
-  background: #1d4ed8;
+  background: var(--accent);
   color: #ffffff;
   font-weight: 700;
   font-size: 1rem;
@@ -99,28 +99,28 @@
 }
 
 .auth-card__error {
-  background: #fef3f2;
-  color: #b42318;
+  background: var(--danger-soft);
+  color: var(--danger-text);
 }
 
 .auth-card__notice {
-  background: #ecfdf3;
-  color: #027a48;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 
 .auth-card__switch {
   margin: 1.5rem 0 0;
   text-align: center;
-  color: #475467;
+  color: var(--text-muted);
 }
 
 .auth-card__switch a {
-  color: #1d4ed8;
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .auth-checking {
   text-align: center;
   padding: 4rem 1.5rem;
-  color: #475467;
+  color: var(--text-muted);
 }

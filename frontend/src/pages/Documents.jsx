@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import QuestionForm from "../components/QuestionForm";
 import AnswerCard from "../components/AnswerCard";
 import SourceCard from "../components/SourceCard";
@@ -7,10 +7,12 @@ import LoadingState from "../components/LoadingState";
 import FileUpload from "../components/FileUpload";
 import DocumentStatus from "../components/DocumentStatus";
 import DocumentLibrary from "../components/DocumentLibrary";
+import ChatHistory from "../components/ChatHistory";
 import useLibrary from "../hooks/useLibrary";
-import { apiUrl } from "../config/api";
-import { errorMessageFrom, getAuthHeaders } from "../lib/supabase";
+import { useAuth } from "../context/AuthContext";
+import { addToHistory, clearHistory, loadHistory, removeFromHistory } from "../lib/chatHistory";
 import { askQuestionStreaming } from "../lib/askStream";
+import { uploadWithProgress } from "../lib/uploadWithProgress";
 import { citationNumber } from "../lib/citations";
 import "./Documents.css";
 
@@ -26,7 +28,22 @@ function Documents() {
   const [fileError, setFileError] = useState("");
   const [uploadStatus, setUploadStatus] = useState("idle");
   const [uploadMessage, setUploadMessage] = useState("");
+  // { phase: "uploading" | "processing", percent } while a PDF is being sent.
+  const [uploadProgress, setUploadProgress] = useState(null);
   const library = useLibrary();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [history, setHistory] = useState(() => loadHistory(userId));
+  const [historyUserId, setHistoryUserId] = useState(userId);
+  const [activeHistoryId, setActiveHistoryId] = useState(null);
+  const answerRef = useRef(null);
+
+  // Signing in as someone else shows that person's history instead.
+  if (historyUserId !== userId) {
+    setHistoryUserId(userId);
+    setHistory(loadHistory(userId));
+    setActiveHistoryId(null);
+  }
   // Older backends have no library: then questions go to the last upload, as before.
   const canAsk = library.unavailable ? uploadStatus === "complete" : library.selectedIds.length > 0;
 
@@ -65,24 +82,12 @@ function Documents() {
     }
 
     setUploadStatus("processing");
+    setUploadProgress({ phase: "uploading", percent: 0 });
     setFileError("");
     setUploadMessage("");
 
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile, selectedFile.name);
-
-      const uploadResponse = await fetch(apiUrl("/upload"), {
-        method: "POST",
-        headers: await getAuthHeaders(),
-        body: formData,
-      });
-
-      const data = await uploadResponse.json();
-
-      if (!uploadResponse.ok) {
-        throw new Error(errorMessageFrom(data, "Upload failed."));
-      }
+      const data = await uploadWithProgress(selectedFile, setUploadProgress);
 
       setUploadStatus("complete");
       setUploadMessage(data?.message || "Document processed successfully.");
@@ -94,6 +99,8 @@ function Documents() {
     } catch (error) {
       setUploadStatus("selected");
       setFileError(error.message || "Unable to upload the document.");
+    } finally {
+      setUploadProgress(null);
     }
   };
 
@@ -124,6 +131,7 @@ function Documents() {
     setAnswer("");
     setResponse(null);
     setActiveCitation(null);
+    setActiveHistoryId(null);
 
     try {
       // The answer appears as Gemini writes it; sources come once it is finished.
@@ -134,6 +142,18 @@ function Documents() {
       const data = await askQuestionStreaming(body, setAnswer);
       setResponse(data);
       setAnswer(typeof data?.answer === "string" ? data.answer : "");
+      if (typeof data?.answer === "string" && data.answer) {
+        const searched = library.unavailable
+          ? [selectedFile?.name].filter(Boolean)
+          : library.documents.filter((doc) => library.selectedIds.includes(doc.id)).map((doc) => doc.name);
+        const next = addToHistory(userId, history, {
+          question: trimmedQuestion,
+          response: data,
+          documentNames: searched,
+        });
+        setHistory(next);
+        setActiveHistoryId(next[0]?.id ?? null);
+      }
     } catch (error) {
       setResponse(null);
       setAnswer("");
@@ -141,6 +161,27 @@ function Documents() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const openHistoryEntry = (entry) => {
+    if (loading) return;
+    setQuestion(entry.question);
+    setResponse(entry.response);
+    setAnswer(entry.response?.answer || "");
+    setErrorMessage("");
+    setActiveCitation(null);
+    setActiveHistoryId(entry.id);
+    requestAnimationFrame(() => answerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+
+  const removeHistoryEntry = (id) => {
+    setHistory(removeFromHistory(userId, history, id));
+    if (id === activeHistoryId) setActiveHistoryId(null);
+  };
+
+  const clearAllHistory = () => {
+    setHistory(clearHistory(userId));
+    setActiveHistoryId(null);
   };
 
   return (
@@ -175,6 +216,7 @@ function Documents() {
             selectedFile={selectedFile}
             fileError={fileError}
             uploadStatus={uploadStatus}
+            uploadProgress={uploadProgress}
             onFileSelect={handleFileSelect}
             onRemoveFile={handleRemoveFile}
             onProcessDocument={handleProcessDocument}
@@ -218,7 +260,7 @@ function Documents() {
         {!loading && !answer && !errorMessage && <EmptyState />}
 
         {answer && (
-          <div className="answer-section">
+          <div className="answer-section" ref={answerRef}>
             <h3>Answer</h3>
             <AnswerCard
               data={response}
@@ -268,6 +310,14 @@ function Documents() {
             </div>
           </>
         )}
+
+        <ChatHistory
+          entries={history}
+          activeId={activeHistoryId}
+          onOpen={openHistoryEntry}
+          onRemove={removeHistoryEntry}
+          onClear={clearAllHistory}
+        />
       </section>
     </main>
   );

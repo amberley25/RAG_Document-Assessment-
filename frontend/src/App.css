@@ -1,6 +1,6 @@
 .app {
   min-height: 100vh;
-  background: #f5f8ff;
+  background: var(--bg);
 }
 
 button,
@@ -34,6 +34,6 @@ img {
 
 @media (max-width: 640px) {
   .app {
-    background: #f8fafc;
+    background: var(--surface-2);
   }
 }
